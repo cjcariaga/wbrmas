@@ -9,7 +9,8 @@
 --   add_resident_lifecycle_fields.sql, create_drawer_index.sql,
 --   create_financial_reports.sql, create_health_records.sql,
 --   create_resident_portal.sql, create_resident_record_locks.sql,
---   create_visitor_logbook.sql, add_user_name_fields.sql
+--   create_visitor_logbook.sql, add_user_name_fields.sql,
+--   update_blotter_case_fields.sql
 --
 -- HOW TO USE: create an empty database (e.g. wbrmas_db), select it in
 -- phpMyAdmin, then import this file once. It is meant for a fresh, empty
@@ -176,12 +177,14 @@ CREATE TABLE IF NOT EXISTS tbl_blotter (
     complainant_contact VARCHAR(255) NULL,
     respondent_resident_id INT NULL,
     respondent_name VARCHAR(200),
-    incident_type VARCHAR(100) NOT NULL,
-    incident_description TEXT,
-    incident_date DATE NOT NULL,
-    incident_location VARCHAR(255),
+    case_type VARCHAR(100) NOT NULL,
+    case_description TEXT,
+    case_date DATE NOT NULL,
+    case_location VARCHAR(255),
     resolution_status ENUM('Active','Under Mediation','Resolved','Referred') DEFAULT 'Active',
     resolution_notes TEXT,
+    referred_to VARCHAR(150) NULL,
+    hearing_date DATE NULL,
     filed_at DATETIME DEFAULT CURRENT_TIMESTAMP,
     updated_at DATETIME DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
     filed_by INT,

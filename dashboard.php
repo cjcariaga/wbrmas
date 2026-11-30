@@ -34,7 +34,7 @@ $recent_req = $conn->query(
 
 // Recent Blotter
 $recent_blot = $conn->query(
-    "SELECT b.case_number, b.incident_type, b.resolution_status, b.filed_at,
+    "SELECT b.case_number, b.case_type, b.resolution_status, b.filed_at,
             CONCAT(AES_DECRYPT(FROM_BASE64(r.last_name),'".AES_SECRET_KEY."'),' ',AES_DECRYPT(FROM_BASE64(r.first_name),'".AES_SECRET_KEY."')) as complainant
      FROM tbl_blotter b
      JOIN tbl_residents r ON b.complainant_id=r.resident_id
@@ -347,7 +347,7 @@ require_once 'includes/header.php';
         ?>
           <tr>
             <td><code style="font-size:.72rem;"><?= sanitize_output($b['case_number']) ?></code></td>
-            <td style="font-size:.78rem;"><?= sanitize_output($b['incident_type']) ?></td>
+            <td style="font-size:.78rem;"><?= sanitize_output($b['case_type']) ?></td>
             <td>
               <span class="badge badge-<?= $bs[$b['resolution_status']] ?? 'secondary' ?>" style="font-size:.68rem;">
                 <?= sanitize_output($b['resolution_status']) ?>

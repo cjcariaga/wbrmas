@@ -30,13 +30,16 @@ if ($action === 'release_document') {
         http_response_code(400);
         echo json_encode(['success'=>false,'message'=>'Request, receiving person, and valid release time are required.']); exit;
     }
-    $released_at_date = DateTime::createFromFormat('!Y-m-d\\TH:i', $released_at_input);
+    $release_timezone = new DateTimeZone('Asia/Manila');
+    $storage_timezone = new DateTimeZone(date_default_timezone_get());
+    $released_at_date = DateTime::createFromFormat('!Y-m-d\\TH:i', $released_at_input, $release_timezone);
     $date_errors = DateTime::getLastErrors();
     if (!$released_at_date || ($date_errors && ($date_errors['warning_count'] || $date_errors['error_count'])) || $released_at_date->format('Y-m-d\\TH:i') !== $released_at_input) {
         http_response_code(400);
         echo json_encode(['success'=>false,'message'=>'Enter a valid release date and time.']); exit;
     }
-    $released_at = $released_at_date->format('Y-m-d H:i:s');
+    $released_at_storage = clone $released_at_date;
+    $released_at = $released_at_storage->setTimezone($storage_timezone)->format('Y-m-d H:i:s');
 
     $stmt = $conn->prepare(
         "SELECT request_id, request_code, status, issued_by_user_id, drawer_location, preferred_pickup_date, processed_at
@@ -60,16 +63,19 @@ if ($action === 'release_document') {
         echo json_encode(['success'=>false,'message'=>'This document is no longer awaiting pickup.']); exit;
     }
     $release_timestamp = $released_at_date->getTimestamp();
-    if ($release_timestamp > time()) {
+    if ($release_timestamp > (new DateTimeImmutable('now', $release_timezone))->getTimestamp()) {
         http_response_code(400);
         echo json_encode(['success'=>false,'message'=>'Release date and time cannot be in the future.']); exit;
     }
-    if (!empty($request['processed_at']) && substr($released_at, 0, 16) < date('Y-m-d H:i', strtotime($request['processed_at']))) {
-        http_response_code(400);
-        echo json_encode(['success'=>false,'message'=>'Release time cannot be earlier than when the document was stored.']); exit;
+    if (!empty($request['processed_at'])) {
+        $processed_at = new DateTimeImmutable($request['processed_at'], $storage_timezone);
+        if ($released_at_date->getTimestamp() < $processed_at->getTimestamp()) {
+            http_response_code(400);
+            echo json_encode(['success'=>false,'message'=>'Release time cannot be earlier than when the document was stored.']); exit;
+        }
     }
     $early_pickup = !empty($request['preferred_pickup_date'])
-        && date('Y-m-d', $release_timestamp) < $request['preferred_pickup_date'];
+        && $released_at_date->format('Y-m-d') < $request['preferred_pickup_date'];
     if ($early_pickup && (int)($_POST['early_pickup_acknowledged'] ?? 0) !== 1) {
         http_response_code(400);
         echo json_encode(['success'=>false,'message'=>'Confirm the emergency early pickup before releasing this document.']); exit;
