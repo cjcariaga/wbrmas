@@ -160,7 +160,16 @@ if ($action === 'create_request') {
     $document_type_id = (int)($_POST['document_type_id'] ?? 0);
     $purpose = portalText($_POST['purpose'] ?? '', 500);
     $pickup_date = trim((string)($_POST['preferred_pickup_date'] ?? ''));
-    if (!$document_type_id || !$purpose || $purpose === '') portalResponse(false, 'Select a document and enter its purpose.');
+    $allowed_purposes = [
+        'Employment',
+        'Government Assistance Application',
+        'School / Academic Requirements',
+        'Bank / Loan Application',
+        'Travel Requirements'
+    ];
+    if (!$document_type_id || !in_array($purpose, $allowed_purposes, true)) {
+        portalResponse(false, 'Select a document and a valid purpose.');
+    }
     if ($pickup_date !== '' && (!portalDateValid($pickup_date) || $pickup_date <= date('Y-m-d'))) {
         portalResponse(false, 'Preferred pickup date must be a valid future date.');
     }
