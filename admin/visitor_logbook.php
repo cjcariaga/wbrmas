@@ -56,12 +56,25 @@ $stmt = $conn->prepare(
      ORDER BY time_in DESC, visitor_id DESC"
 );
 if (!$stmt) {
+    error_log('Visitor logbook query prepare failed: ' . $conn->error);
     http_response_code(500);
-    exit('Could not load visitor logbook entries.');
+    exit('Could not load visitor logbook entries. Apply database/create_visitor_logbook.sql in phpMyAdmin, then reload this page.');
 }
 $stmt->bind_param('ss', $start_datetime, $end_datetime);
-$stmt->execute();
+$executed = $stmt->execute();
+if (!$executed) {
+    error_log('Visitor logbook query execution failed: ' . $stmt->error);
+    $stmt->close();
+    http_response_code(500);
+    exit('Could not load visitor logbook entries. Check the PHP error log for details.');
+}
 $result = $stmt->get_result();
+if (!$result) {
+    error_log('Visitor logbook query result unavailable: ' . $stmt->error);
+    $stmt->close();
+    http_response_code(500);
+    exit('Could not load visitor logbook entries. Check the PHP error log for details.');
+}
 $filtered_entries = [];
 $search_needle = mb_strtolower($search, 'UTF-8');
 while ($row = $result->fetch_assoc()) {
