@@ -6,6 +6,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <title><?= $page_title ?? 'WBRMAS' ?> – Barangay San Isidro</title>
 <base href="<?= htmlspecialchars(app_url(), ENT_QUOTES, 'UTF-8') ?>">
+<link rel="icon" type="image/png" sizes="256x256" href="<?= htmlspecialchars(app_url('assets/img/favicon.png'), ENT_QUOTES, 'UTF-8') ?>?v=<?= filemtime(__DIR__ . '/../assets/img/favicon.png') ?>">
 <link rel="stylesheet" href="<?= htmlspecialchars(app_url('assets/css/main.css'), ENT_QUOTES, 'UTF-8') ?>?v=<?= filemtime(__DIR__ . '/../assets/css/main.css') ?>">
 <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.5.0/css/all.min.css"
       integrity="sha512-Avb2QiuDEEvB4bZJYdft2mNjVShBftLdPG8FJ0V7irTLQ8Uo0qcPxh4Plq7G5tGm0rU+1SPhVotteLpBERwTkw=="
