@@ -3,7 +3,7 @@ $page_title = 'Health Records';
 $active_page = 'health';
 $breadcrumb = ['Residents', 'Health Records'];
 require_once '../includes/auth_check.php';
-$allowed_roles = ['System Administrator', 'Barangay Staff'];
+$allowed_roles = ['System Administrator', 'Barangay Official', 'Barangay Staff'];
 if (!in_array($_SESSION['role_name'] ?? '', $allowed_roles, true)) {
     http_response_code(403);
     exit('Access denied.');
@@ -22,7 +22,8 @@ $per_page = 40;
 $records = [];
 $result = $conn->query(
     "SELECT h.health_record_id, h.resident_id, h.record_type_enc, h.item_name_enc,
-            h.event_date_enc, h.details_enc, h.created_at, r.resident_code
+            h.event_date_enc, h.details_enc, h.created_at, r.resident_code,
+            r.first_name, r.middle_name, r.last_name
      FROM tbl_health_records h
      JOIN tbl_residents r ON r.resident_id=h.resident_id
      ORDER BY h.updated_at DESC, h.health_record_id DESC"
@@ -33,9 +34,14 @@ if ($result) {
         $row['item_name'] = aes_decrypt($row['item_name_enc']);
         $row['event_date'] = aes_decrypt($row['event_date_enc']);
         $row['details'] = aes_decrypt($row['details_enc']);
+        $row['resident_name'] = trim(implode(' ', array_filter([
+            aes_decrypt($row['first_name'] ?? ''),
+            aes_decrypt($row['middle_name'] ?? ''),
+            aes_decrypt($row['last_name'] ?? '')
+        ])));
         if ($resident_filter && (int)$row['resident_id'] !== $resident_filter) continue;
         $haystack = mb_strtolower(implode(' ', [
-            $row['resident_code'], $row['record_type'], $row['item_name'], $row['event_date'], $row['details']
+            $row['resident_code'], $row['resident_name'], $row['record_type'], $row['item_name'], $row['event_date'], $row['details']
         ]), 'UTF-8');
         if ($search !== '' && mb_strpos($haystack, mb_strtolower($search, 'UTF-8'), 0, 'UTF-8') === false) continue;
         $records[] = $row;
@@ -52,7 +58,27 @@ $type_labels = [
     'allergy' => 'Allergy',
     'program' => 'Health Program',
 ];
-$resident_options = $conn->query("SELECT resident_id, resident_code, is_archived FROM tbl_residents ORDER BY resident_code");
+$resident_options = [];
+$resident_result = $conn->query(
+    "SELECT resident_id, resident_code, first_name, middle_name, last_name, is_archived
+     FROM tbl_residents
+     ORDER BY resident_code"
+);
+if ($resident_result) {
+    while ($resident = $resident_result->fetch_assoc()) {
+        $resident_name = trim(implode(' ', array_filter([
+            aes_decrypt($resident['first_name'] ?? ''),
+            aes_decrypt($resident['middle_name'] ?? ''),
+            aes_decrypt($resident['last_name'] ?? '')
+        ])));
+        $resident_options[] = [
+            'resident_id' => (int)$resident['resident_id'],
+            'resident_code' => (string)$resident['resident_code'],
+            'resident_name' => $resident_name,
+            'is_archived' => (int)$resident['is_archived']
+        ];
+    }
+}
 require_once '../includes/header.php';
 ?>
 <div class="page-header d-flex justify-between align-center flex-wrap gap-2">
@@ -73,7 +99,7 @@ require_once '../includes/header.php';
   <div class="search-box" style="flex:1;min-width:240px;max-width:600px;">
     <i class="fas fa-search"></i>
     <input type="search" name="q" class="form-control" style="padding-left:36px;" maxlength="120"
-           value="<?= sanitize_output($search) ?>" placeholder="Search resident code or health record text...">
+             value="<?= sanitize_output($search) ?>" placeholder="Search resident name, code, or health record text...">
   </div>
   <button type="submit" class="btn btn-secondary"><i class="fas fa-search"></i> Search</button>
   <?php if ($search !== '' || $resident_filter): ?><a href="health/index.php" class="btn btn-secondary">Clear</a><?php endif; ?>
@@ -95,7 +121,7 @@ require_once '../includes/header.php';
         <tbody>
         <?php if ($page_records): foreach ($page_records as $record): ?>
           <tr>
-            <td><a href="residents/view.php?id=<?= (int)$record['resident_id'] ?>"><code><?= sanitize_output($record['resident_code']) ?></code></a></td>
+            <td><a href="residents/view.php?id=<?= (int)$record['resident_id'] ?>"><?= sanitize_output($record['resident_name'] ?: $record['resident_code']) ?><br><code><?= sanitize_output($record['resident_code']) ?></code></a></td>
             <td><?= sanitize_output($type_labels[$record['record_type']] ?? 'Health Record') ?></td>
             <td><strong><?= sanitize_output($record['item_name']) ?></strong></td>
             <td><?= sanitize_output($record['event_date'] ?: '—') ?></td>
@@ -129,7 +155,14 @@ require_once '../includes/header.php';
       <div class="form-grid">
         <div class="form-group">
           <label for="healthResident">Resident <span class="req">*</span></label>
-          <select id="healthResident" class="form-control" required><option value="">Select resident</option><?php if ($resident_options): while ($resident = $resident_options->fetch_assoc()): ?><option value="<?= (int)$resident['resident_id'] ?>"><?= sanitize_output($resident['resident_code']) ?><?= $resident['is_archived'] ? ' (Archived)' : '' ?></option><?php endwhile; endif; ?></select>
+          <input type="hidden" id="healthResident">
+          <input type="text" id="healthResidentSearch" class="form-control" list="healthResidentOptions"
+                 placeholder="Search resident name or code" autocomplete="off" required>
+          <datalist id="healthResidentOptions">
+            <?php foreach ($resident_options as $resident): ?>
+            <option value="<?= sanitize_output(trim($resident['resident_name'].' — '.$resident['resident_code'])) ?>" data-resident-id="<?= $resident['resident_id'] ?>"></option>
+            <?php endforeach; ?>
+          </datalist>
         </div>
         <div class="form-group">
           <label for="healthType">Record Type <span class="req">*</span></label>
@@ -159,6 +192,18 @@ require_once '../includes/header.php';
 const HEALTH_CSRF = <?= json_encode($csrf) ?>;
 const HEALTH_FILTER_RESIDENT = <?= $resident_filter ?>;
 const HEALTH_FILTER_QUERY = <?= json_encode($search) ?>;
+const HEALTH_RESIDENTS = <?= json_encode(array_map(static function ($resident) {
+  return [
+    'resident_id' => $resident['resident_id'],
+    'label' => trim($resident['resident_name'].' — '.$resident['resident_code'])
+  ];
+}, $resident_options), JSON_HEX_TAG | JSON_HEX_APOS | JSON_HEX_QUOT | JSON_HEX_AMP) ?>;
+function resolveHealthResident() {
+  const search = document.getElementById('healthResidentSearch').value.trim();
+  const match = HEALTH_RESIDENTS.find(resident => resident.label === search);
+  document.getElementById('healthResident').value = match ? String(match.resident_id) : '';
+  return !!match;
+}
 function closeHealthModal() {
   const modal = document.getElementById('healthRecordModal');
   modal.classList.remove('show');
@@ -181,6 +226,8 @@ document.getElementById('healthRecordModal').addEventListener('click', event => 
 function openHealthModal() {
   document.getElementById('healthRecordId').value = '';
   document.getElementById('healthResident').value = HEALTH_FILTER_RESIDENT || '';
+  const resident = HEALTH_RESIDENTS.find(item => String(item.resident_id) === String(HEALTH_FILTER_RESIDENT));
+  document.getElementById('healthResidentSearch').value = resident ? resident.label : '';
   document.getElementById('healthType').value = 'vaccination';
   document.getElementById('healthItem').value = '';
   document.getElementById('healthDate').value = '';
@@ -191,6 +238,8 @@ function openHealthModal() {
 function editHealthRecord(record) {
   document.getElementById('healthRecordId').value = record.health_record_id;
   document.getElementById('healthResident').value = record.resident_id;
+  const resident = HEALTH_RESIDENTS.find(item => String(item.resident_id) === String(record.resident_id));
+  document.getElementById('healthResidentSearch').value = resident ? resident.label : '';
   document.getElementById('healthType').value = record.record_type;
   document.getElementById('healthItem').value = record.item_name || '';
   document.getElementById('healthDate').value = record.event_date || '';
@@ -198,7 +247,16 @@ function editHealthRecord(record) {
   document.getElementById('healthModalTitle').textContent = 'Edit Health Record';
   showHealthModal();
 }
+document.getElementById('healthResidentSearch').addEventListener('input', () => {
+  const search = document.getElementById('healthResidentSearch').value.trim();
+  const match = HEALTH_RESIDENTS.find(resident =>
+    resident.label === search ||
+    resident.label.toLocaleLowerCase().startsWith(search.toLocaleLowerCase())
+  );
+  document.getElementById('healthResident').value = match && search !== '' ? String(match.resident_id) : '';
+});
 async function saveHealthRecord() {
+  resolveHealthResident();
   const recordId = document.getElementById('healthRecordId').value;
   const data = {
     csrf_token: HEALTH_CSRF,

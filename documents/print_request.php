@@ -15,6 +15,7 @@ if (!verify_csrf_token($_POST['csrf_token'] ?? '')) {
     echo json_encode(['success'=>false,'message'=>'Invalid CSRF token.']); exit;
 }
 require_once __DIR__ . '/../includes/auth_check.php';
+require_once __DIR__ . '/../includes/document_finance.php';
 if (!user_has_permission('approve_document')) {
   http_response_code(403);
   echo json_encode(['success'=>false,'message'=>'Access denied. You cannot issue documents.']); exit;
@@ -203,6 +204,16 @@ if ($req['status'] === 'APPROVED') {
     $req['status'] = 'RELEASED';
     $req['received_by'] = $received_by;
     $req['drawer_location'] = null;
+    record_assessed_document_fee(
+      $conn,
+      $req_id,
+      $req['request_code'],
+      $req['type_name'],
+      $req['purpose'],
+      $fee,
+      $uid,
+      date('Y-m-d')
+    );
     write_audit_log($uid, 'RELEASE_DOCUMENT_TO_RECIPIENT', "request:$req_id", "Code:{$req['request_code']} ReceivedBy:$received_by Resident:$resident_full_name");
   }
 }
@@ -460,7 +471,6 @@ body {
   <?php echo $footer_markup; ?>
 
 </div><!-- .page -->
-<script>window.onload = function(){ window.print(); };</script>
 </body>
 </html>
 <?php

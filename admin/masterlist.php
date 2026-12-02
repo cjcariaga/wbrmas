@@ -333,7 +333,7 @@ require_once '../includes/header.php';
         <label style="font-size:.83rem;font-weight:600;">Position / Title</label>
         <input type="text" id="inputPosition" class="form-control"
                style="font-size:.83rem;"
-               value="<?= sanitize_output($_SESSION['role_name'] ?? 'Barangay Staff') ?>">
+               value="<?= sanitize_output($_SESSION['role_name'] === 'Barangay Staff' ? 'Barangay Official' : ($_SESSION['role_name'] ?? 'Barangay Official')) ?>">
       </div>
       <div class="form-group">
         <label style="font-size:.83rem;font-weight:600;">Date Prepared</label>

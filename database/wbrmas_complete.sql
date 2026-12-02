@@ -346,7 +346,7 @@ CREATE TABLE IF NOT EXISTS tbl_rate_limits (
 
 INSERT INTO tbl_roles (role_name, description) VALUES
 ('System Administrator', 'Full system access including user management, audit trails, and configuration.'),
-('Barangay Staff', 'Access to resident records, document issuance, and blotter management.'),
+('Barangay Official', 'Access to resident records, document issuance, and blotter management.'),
 ('Barangay Treasurer', 'Access to financial reports and financial ledger only.');
 
 -- Default admin: admin / Admin@1234

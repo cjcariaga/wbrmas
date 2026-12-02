@@ -10,6 +10,32 @@ if (!in_array($_SESSION['role_name'] ?? '', ['System Administrator', 'Barangay T
 require_permission('view_financial_reports');
 
 $conn = getDBConnection();
+require_once '../includes/document_finance.php';
+$sync_user_id = (int)$_SESSION['user_id'];
+$sync_rows = $conn->query(
+    "SELECT dr.request_id, dr.request_code, dr.purpose, dr.processed_at, dr.requested_at,
+            dt.type_name, dt.fee
+     FROM tbl_document_requests dr
+     JOIN tbl_document_types dt ON dt.type_id=dr.document_type_id
+     LEFT JOIN tbl_financial_entries fe ON fe.source_request_id=dr.request_id
+     WHERE dr.status IN ('PRINTED','RELEASED') AND fe.financial_entry_id IS NULL
+     ORDER BY dr.processed_at, dr.requested_at"
+);
+if ($sync_rows) {
+    while ($sync_row = $sync_rows->fetch_assoc()) {
+        $event_date = $sync_row['processed_at'] ?: $sync_row['requested_at'];
+        record_assessed_document_fee(
+            $conn,
+            (int)$sync_row['request_id'],
+            (string)$sync_row['request_code'],
+            (string)$sync_row['type_name'],
+            (string)$sync_row['purpose'],
+            $sync_row['fee'],
+            $sync_user_id,
+            $event_date ? date('Y-m-d', strtotime($event_date)) : date('Y-m-d')
+        );
+    }
+}
 $csrf = generate_csrf_token();
 $finance_url = app_url('finance/index.php');
 $can_manage = can('manage_financial_reports');

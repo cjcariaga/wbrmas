@@ -41,7 +41,7 @@ $doc_stmt->bind_param("i", $rid); $doc_stmt->execute();
 $doc_records = $doc_stmt->get_result(); $doc_stmt->close();
 
 // Health details are shown only to authorized module users.
-$health_role_allowed = in_array($_SESSION['role_name'] ?? '', ['System Administrator', 'Barangay Staff'], true);
+$health_role_allowed = in_array($_SESSION['role_name'] ?? '', ['System Administrator', 'Barangay Official', 'Barangay Staff'], true);
 $can_view_health = $health_role_allowed && can('view_health_records');
 $can_manage_health = $health_role_allowed && can('manage_health_records');
 $health_records = [];

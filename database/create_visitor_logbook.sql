@@ -24,4 +24,4 @@ INSERT IGNORE INTO tbl_user_permissions (user_id, perm_key, granted)
 SELECT u.user_id, 'view_visitor_logbook', 1
 FROM tbl_users u
 JOIN tbl_roles r ON r.role_id = u.role_id
-WHERE r.role_name = 'Barangay Staff';
+WHERE r.role_name IN ('Barangay Official', 'Barangay Staff');

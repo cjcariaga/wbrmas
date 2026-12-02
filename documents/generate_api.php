@@ -16,6 +16,7 @@ if (!verify_csrf_token($_POST['csrf_token'] ?? '')) {
     echo json_encode(['success' => false, 'message' => 'Invalid CSRF token.']); exit;
 }
 require_once __DIR__ . '/../includes/auth_check.php';
+require_once __DIR__ . '/../includes/document_finance.php';
 if (!user_has_permission('create_document')) {
   http_response_code(403);
   echo json_encode(['success'=>false,'message'=>'Access denied. You cannot issue documents.']); exit;
@@ -93,6 +94,17 @@ $hash   = strtoupper(substr(hash_hmac('sha256',$req_id.'|'.$type_name.'|'.$lname
 $st3 = $conn->prepare("INSERT INTO tbl_generated_documents (request_id,document_hash,control_number,issued_at) VALUES (?,?,?,NOW())");
 $st3->bind_param("iss",$req_id,$hash,$ctrl);
 $st3->execute(); $st3->close();
+
+record_assessed_document_fee(
+    $conn,
+    $req_id,
+    $req_code,
+    $type_name,
+    $purpose_saved,
+    $fee,
+    $uid,
+    date('Y-m-d')
+);
 
 write_audit_log($uid,'GENERATE_DOCUMENT',"req:$req_id","$type_name | $lname,$fname | Fee:$fee | ReleasedTo:$received_by");
 

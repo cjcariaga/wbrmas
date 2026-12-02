@@ -67,7 +67,7 @@ if ($action === 'add') {
         } elseif ($selected_role['role_name'] === 'Barangay Treasurer') {
             $default_perms = ['view_financial_reports', 'manage_financial_reports'];
         } else {
-            // Barangay Staff default permissions
+            // Barangay Official default permissions
             // NOTE: add_resident, edit_resident, archive_resident are ADMIN-ONLY
             $default_perms = [
                 'view_dashboard',
@@ -199,7 +199,7 @@ elseif ($action === 'update') {
             $conn->query("DELETE FROM tbl_user_permissions WHERE user_id=$target_id");
             if ($selected_role['role_name'] === 'Barangay Treasurer') {
                 $role_defaults = ['view_financial_reports', 'manage_financial_reports'];
-            } elseif ($selected_role['role_name'] === 'Barangay Staff') {
+            } elseif (in_array($selected_role['role_name'], ['Barangay Official', 'Barangay Staff'], true)) {
                 $role_defaults = [
                     'view_dashboard','view_stats','view_residents','view_resident_sensitive',
                     'view_documents','create_document','approve_document','print_document',

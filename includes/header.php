@@ -82,7 +82,7 @@
       <i class="fas fa-boxes-stacked"></i><span>Drawer Index</span>
     </a>
     <?php endif; ?>
-    <?php if (in_array($_SESSION['role_name'] ?? '', ['System Administrator', 'Barangay Staff'], true) && can('view_health_records')): ?>
+    <?php if (in_array($_SESSION['role_name'] ?? '', ['System Administrator', 'Barangay Official', 'Barangay Staff'], true) && can('view_health_records')): ?>
     <a href="health/index.php" class="nav-item <?= $active_page === 'health' ? 'active' : '' ?>">
       <i class="fas fa-heart-pulse"></i><span>Health Records</span>
     </a>

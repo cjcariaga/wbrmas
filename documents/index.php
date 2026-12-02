@@ -747,8 +747,7 @@ async function confirmGenerateDoc() {
     if (res.success) {
       closeModal('receivedByModal');
       showToast('success','Document generated!');
-      printDocument(res.html);
-      setTimeout(()=>location.reload(),2000);
+      printDocument(res.html, () => location.reload());
     } else {
       showToast('error',res.message||'Failed to generate.');
     }

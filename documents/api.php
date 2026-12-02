@@ -13,6 +13,7 @@ if (($_SESSION['role_name'] ?? '') === 'Barangay Treasurer') {
 if (!verify_csrf_token($_POST['csrf_token'] ?? '')) {
     echo json_encode(['success'=>false,'message'=>'Invalid CSRF token.']); exit;
 }
+require_once __DIR__ . '/../includes/document_finance.php';
 
 $action = $_GET['action'] ?? '';
 $conn   = getDBConnection();
@@ -42,8 +43,12 @@ if ($action === 'release_document') {
     $released_at = $released_at_storage->setTimezone($storage_timezone)->format('Y-m-d H:i:s');
 
     $stmt = $conn->prepare(
-        "SELECT request_id, request_code, status, issued_by_user_id, drawer_location, preferred_pickup_date, processed_at
-         FROM tbl_document_requests WHERE request_id=?"
+        "SELECT dr.request_id, dr.request_code, dr.purpose, dr.status, dr.issued_by_user_id,
+                dr.drawer_location, dr.preferred_pickup_date, dr.processed_at,
+                dt.type_name, dt.fee
+         FROM tbl_document_requests dr
+         JOIN tbl_document_types dt ON dt.type_id=dr.document_type_id
+         WHERE dr.request_id=?"
     );
     $stmt->bind_param('i', $request_id);
     $stmt->execute();
@@ -133,6 +138,16 @@ if ($action === 'release_document') {
         echo json_encode(['success'=>false,'message'=>'Could not update the Drawer Index history.']); exit;
     }
     $conn->commit();
+    record_assessed_document_fee(
+        $conn,
+        $request_id,
+        $request['request_code'],
+        $request['type_name'],
+        $request['purpose'],
+        $request['fee'],
+        $uid,
+        substr($released_at, 0, 10)
+    );
     $audit_details = "Code:{$request['request_code']} Drawer:{$drawer_entry['drawer_name']} ReceivedBy:$received_by ReleasedAt:$released_at";
     if ($early_pickup) $audit_details .= " EarlyPickup:yes ScheduledFor:{$request['preferred_pickup_date']}";
     write_audit_log($uid, 'RELEASE_STORED_DOCUMENT', "request:$request_id", $audit_details);
@@ -591,6 +606,16 @@ HTML2;
     $stmt2->bind_param("iss", $req_id, $doc_hash, $ctrl);
     $stmt2->execute();
     $stmt2->close();
+    record_assessed_document_fee(
+        $conn,
+        $req_id,
+        $req['request_code'],
+        $req['type_name'],
+        $req['purpose'],
+        $fee,
+        $uid,
+        date('Y-m-d')
+    );
 
     write_audit_log($uid, 'PRINT_DOCUMENT', "request_id:$req_id", "Type:{$req['type_name']} Fee:$fee_display Hash:$short_hash");
 
