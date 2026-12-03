@@ -224,7 +224,7 @@ if ($schedule !== 'disabled' && $backup_dir) {
             <select name="schedule" id="scheduleSelect" class="form-control">
               <option value="disabled" <?= $schedule==='disabled'?'selected':'' ?>>Disabled</option>
               <option value="daily"    <?= $schedule==='daily'   ?'selected':'' ?>>Daily</option>
-              <option value="weekly"   <?= $schedule==='weekly'  ?'selected':'' ?>>Weekly</option>
+              <option value="weekly"   <?= $schedule==='monthly'  ?'selected':'' ?>>Weekly</option>
             </select>
             <small style="color:var(--text-muted);font-size:.75rem;">
               Note: "Daily/Weekly" triggers a backup the next time an admin opens this page after the interval.
