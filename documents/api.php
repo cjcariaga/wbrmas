@@ -13,6 +13,7 @@ if (($_SESSION['role_name'] ?? '') === 'Barangay Treasurer') {
 if (!verify_csrf_token($_POST['csrf_token'] ?? '')) {
     echo json_encode(['success'=>false,'message'=>'Invalid CSRF token.']); exit;
 }
+require_once __DIR__ . '/../includes/document_finance.php';
 
 $action = $_GET['action'] ?? '';
 $conn   = getDBConnection();
@@ -30,17 +31,24 @@ if ($action === 'release_document') {
         http_response_code(400);
         echo json_encode(['success'=>false,'message'=>'Request, receiving person, and valid release time are required.']); exit;
     }
-    $released_at_date = DateTime::createFromFormat('!Y-m-d\\TH:i', $released_at_input);
+    $release_timezone = new DateTimeZone('Asia/Manila');
+    $storage_timezone = new DateTimeZone(date_default_timezone_get());
+    $released_at_date = DateTime::createFromFormat('!Y-m-d\\TH:i', $released_at_input, $release_timezone);
     $date_errors = DateTime::getLastErrors();
     if (!$released_at_date || ($date_errors && ($date_errors['warning_count'] || $date_errors['error_count'])) || $released_at_date->format('Y-m-d\\TH:i') !== $released_at_input) {
         http_response_code(400);
         echo json_encode(['success'=>false,'message'=>'Enter a valid release date and time.']); exit;
     }
-    $released_at = $released_at_date->format('Y-m-d H:i:s');
+    $released_at_storage = clone $released_at_date;
+    $released_at = $released_at_storage->setTimezone($storage_timezone)->format('Y-m-d H:i:s');
 
     $stmt = $conn->prepare(
-        "SELECT request_id, request_code, status, issued_by_user_id, drawer_location, preferred_pickup_date, processed_at
-         FROM tbl_document_requests WHERE request_id=?"
+        "SELECT dr.request_id, dr.request_code, dr.purpose, dr.status, dr.issued_by_user_id,
+                dr.drawer_location, dr.preferred_pickup_date, dr.processed_at,
+                dt.type_name, dt.fee
+         FROM tbl_document_requests dr
+         JOIN tbl_document_types dt ON dt.type_id=dr.document_type_id
+         WHERE dr.request_id=?"
     );
     $stmt->bind_param('i', $request_id);
     $stmt->execute();
@@ -60,17 +68,22 @@ if ($action === 'release_document') {
         echo json_encode(['success'=>false,'message'=>'This document is no longer awaiting pickup.']); exit;
     }
     $release_timestamp = $released_at_date->getTimestamp();
-    if ($release_timestamp > time()) {
+    if ($release_timestamp > (new DateTimeImmutable('now', $release_timezone))->getTimestamp()) {
         http_response_code(400);
         echo json_encode(['success'=>false,'message'=>'Release date and time cannot be in the future.']); exit;
     }
-    if (!empty($request['processed_at']) && substr($released_at, 0, 16) < date('Y-m-d H:i', strtotime($request['processed_at']))) {
-        http_response_code(400);
-        echo json_encode(['success'=>false,'message'=>'Release time cannot be earlier than when the document was stored.']); exit;
+    if (!empty($request['processed_at'])) {
+        $processed_at = new DateTimeImmutable($request['processed_at'], $storage_timezone);
+        if ($released_at_date->getTimestamp() < $processed_at->getTimestamp()) {
+            http_response_code(400);
+            echo json_encode(['success'=>false,'message'=>'Release time cannot be earlier than when the document was stored.']); exit;
+        }
     }
-    if (!empty($request['preferred_pickup_date']) && date('Y-m-d', $release_timestamp) < $request['preferred_pickup_date']) {
-        http_response_code(409);
-        echo json_encode(['success'=>false,'message'=>'This document cannot be released before its scheduled pickup date.']); exit;
+    $early_pickup = !empty($request['preferred_pickup_date'])
+        && $released_at_date->format('Y-m-d') < $request['preferred_pickup_date'];
+    if ($early_pickup && (int)($_POST['early_pickup_acknowledged'] ?? 0) !== 1) {
+        http_response_code(400);
+        echo json_encode(['success'=>false,'message'=>'Confirm the emergency early pickup before releasing this document.']); exit;
     }
     $entry_check = $conn->prepare(
         "SELECT e.entry_id, d.drawer_name FROM tbl_storage_entries e
@@ -125,7 +138,19 @@ if ($action === 'release_document') {
         echo json_encode(['success'=>false,'message'=>'Could not update the Drawer Index history.']); exit;
     }
     $conn->commit();
-    write_audit_log($uid, 'RELEASE_STORED_DOCUMENT', "request:$request_id", "Code:{$request['request_code']} Drawer:{$drawer_entry['drawer_name']} ReceivedBy:$received_by ReleasedAt:$released_at");
+    record_assessed_document_fee(
+        $conn,
+        $request_id,
+        $request['request_code'],
+        $request['type_name'],
+        $request['purpose'],
+        $request['fee'],
+        $uid,
+        substr($released_at, 0, 10)
+    );
+    $audit_details = "Code:{$request['request_code']} Drawer:{$drawer_entry['drawer_name']} ReceivedBy:$received_by ReleasedAt:$released_at";
+    if ($early_pickup) $audit_details .= " EarlyPickup:yes ScheduledFor:{$request['preferred_pickup_date']}";
+    write_audit_log($uid, 'RELEASE_STORED_DOCUMENT', "request:$request_id", $audit_details);
     echo json_encode(['success'=>true,'message'=>'Document released.']); exit;
 }
 
@@ -581,6 +606,16 @@ HTML2;
     $stmt2->bind_param("iss", $req_id, $doc_hash, $ctrl);
     $stmt2->execute();
     $stmt2->close();
+    record_assessed_document_fee(
+        $conn,
+        $req_id,
+        $req['request_code'],
+        $req['type_name'],
+        $req['purpose'],
+        $fee,
+        $uid,
+        date('Y-m-d')
+    );
 
     write_audit_log($uid, 'PRINT_DOCUMENT', "request_id:$req_id", "Type:{$req['type_name']} Fee:$fee_display Hash:$short_hash");
 

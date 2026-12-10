@@ -101,6 +101,11 @@ if ($action === 'add') {
           case_date, case_location, resolution_status, hearing_date, filed_by)
          VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)"
     );
+    if (!$stmt) {
+        http_response_code(500);
+        echo json_encode(['success'=>false,'message'=>'Could not prepare case report. Apply the latest blotter database migration and try again.']);
+        exit;
+    }
       $stmt->bind_param("sisssisssssssi",
         $case_number, $complainant_id, $complainant_name, $complainant_address, $complainant_contact, $respondent_resident_id,
         $respondent_name, $case_type,

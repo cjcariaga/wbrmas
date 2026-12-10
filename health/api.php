@@ -13,7 +13,7 @@ function healthInput($value, $max_length) {
     return $value;
 }
 
-$allowed_roles = ['System Administrator', 'Barangay Staff'];
+$allowed_roles = ['System Administrator', 'Barangay Official', 'Barangay Staff'];
 if (!in_array($_SESSION['role_name'] ?? '', $allowed_roles, true)) {
     http_response_code(403);
     healthResponse(false, 'Access denied.');

@@ -9,6 +9,7 @@ $conn = getDBConnection();
 require_once '../includes/drawer_index.php';
 ensure_default_drawers($conn);
 $csrf = generate_csrf_token();
+$documents_url = app_url('documents/index.php');
 $filter   = sanitize_input($_GET['status'] ?? '');
 $allowed_statuses = ['PENDING','APPROVED','STORED','RELEASED','PRINTED','REJECTED'];
 if (!in_array($filter, $allowed_statuses, true)) {
@@ -222,28 +223,28 @@ require_once '../includes/header.php';
 <!-- Status Filter Tabs + View Toggle -->
 <div class="d-flex gap-2 mb-3 flex-wrap align-center justify-between">
   <div class="d-flex gap-2 flex-wrap">
-    <a href="?dview=<?= $doc_view ?>&drawer=<?= urlencode($drawer_search) ?>&pickup=<?= urlencode($pickup_mode) ?>&pickup_date=<?= urlencode($pickup_date) ?>&sort=<?= $sort_pickup?'pickup':'' ?>" class="btn <?= !$filter?'btn-primary':'btn-secondary' ?>">All <span class="badge badge-secondary" style="margin-left:4px;"><?= $total ?></span></a>
+    <a href="<?= sanitize_output($documents_url) ?>?dview=<?= $doc_view ?>&drawer=<?= urlencode($drawer_search) ?>&pickup=<?= urlencode($pickup_mode) ?>&pickup_date=<?= urlencode($pickup_date) ?>&sort=<?= $sort_pickup?'pickup':'' ?>" class="btn <?= !$filter?'btn-primary':'btn-secondary' ?>">All <span class="badge badge-secondary" style="margin-left:4px;"><?= $total ?></span></a>
     <?php
     $tab_colors = ['PENDING'=>'btn-warning','APPROVED'=>'btn-primary','STORED'=>'btn-warning','RELEASED'=>'btn-success','PRINTED'=>'btn-secondary','REJECTED'=>'btn-danger'];
     foreach($counts as $s=>$c):
     ?>
-    <a href="?status=<?= $s ?>&dview=<?= $doc_view ?>&drawer=<?= urlencode($drawer_search) ?>&pickup=<?= urlencode($pickup_mode) ?>&pickup_date=<?= urlencode($pickup_date) ?>&sort=<?= $sort_pickup?'pickup':'' ?>" class="btn <?= $filter===$s?$tab_colors[$s]:'btn-secondary' ?>">
+    <a href="<?= sanitize_output($documents_url) ?>?status=<?= $s ?>&dview=<?= $doc_view ?>&drawer=<?= urlencode($drawer_search) ?>&pickup=<?= urlencode($pickup_mode) ?>&pickup_date=<?= urlencode($pickup_date) ?>&sort=<?= $sort_pickup?'pickup':'' ?>" class="btn <?= $filter===$s?$tab_colors[$s]:'btn-secondary' ?>">
       <?= sanitize_output(documentStatusLabel($s)) ?> <span class="badge badge-secondary" style="margin-left:4px;"><?= $c ?></span>
     </a>
     <?php endforeach; ?>
   </div>
   <!-- View Toggle -->
   <div class="d-flex gap-2">
-    <a href="?status=<?= urlencode($filter) ?>&dview=list&drawer=<?= urlencode($drawer_search) ?>&pickup=<?= urlencode($pickup_mode) ?>&pickup_date=<?= urlencode($pickup_date) ?>&sort=<?= $sort_pickup?'pickup':'' ?>" class="btn btn-sm <?= $doc_view==='list'?'btn-primary':'btn-secondary' ?>">
+    <a href="<?= sanitize_output($documents_url) ?>?status=<?= urlencode($filter) ?>&dview=list&drawer=<?= urlencode($drawer_search) ?>&pickup=<?= urlencode($pickup_mode) ?>&pickup_date=<?= urlencode($pickup_date) ?>&sort=<?= $sort_pickup?'pickup':'' ?>" class="btn btn-sm <?= $doc_view==='list'?'btn-primary':'btn-secondary' ?>">
       <i class="fas fa-list"></i> List View
     </a>
-    <a href="?status=<?= urlencode($filter) ?>&dview=purok&drawer=<?= urlencode($drawer_search) ?>&pickup=<?= urlencode($pickup_mode) ?>&pickup_date=<?= urlencode($pickup_date) ?>&sort=<?= $sort_pickup?'pickup':'' ?>" class="btn btn-sm <?= $doc_view==='purok'?'btn-primary':'btn-secondary' ?>">
+    <a href="<?= sanitize_output($documents_url) ?>?status=<?= urlencode($filter) ?>&dview=purok&drawer=<?= urlencode($drawer_search) ?>&pickup=<?= urlencode($pickup_mode) ?>&pickup_date=<?= urlencode($pickup_date) ?>&sort=<?= $sort_pickup?'pickup':'' ?>" class="btn btn-sm <?= $doc_view==='purok'?'btn-primary':'btn-secondary' ?>">
       <i class="fas fa-folder"></i> By Purok
     </a>
   </div>
 </div>
 
-<form method="GET" class="d-flex gap-2 align-center mb-3 flex-wrap">
+<form method="GET" action="<?= sanitize_output($documents_url) ?>" class="d-flex gap-2 align-center mb-3 flex-wrap">
   <input type="hidden" name="status" value="<?= sanitize_output($filter) ?>">
   <input type="hidden" name="dview" value="<?= sanitize_output($doc_view) ?>">
   <input type="hidden" name="drawer" value="<?= sanitize_output($drawer_search) ?>">
@@ -258,18 +259,18 @@ require_once '../includes/header.php';
   </label>
   <label class="d-flex align-center gap-2">Exact Date <input type="date" name="pickup_date" class="form-control" value="<?= sanitize_output($pickup_date) ?>"></label>
   <button type="submit" class="btn btn-secondary"><i class="fas fa-filter"></i> Filter Pickup</button>
-  <a href="?status=<?= urlencode($filter) ?>&dview=<?= urlencode($doc_view) ?>&sort=pickup&pickup=<?= urlencode($pickup_mode) ?>&pickup_date=<?= urlencode($pickup_date) ?>" class="btn btn-secondary"><i class="fas fa-arrow-down-wide-short"></i> Sort by Pickup Date</a>
-  <?php if ($pickup_mode !== 'all' || $pickup_date || $sort_pickup): ?><a href="?status=<?= urlencode($filter) ?>&dview=<?= urlencode($doc_view) ?>&drawer=<?= urlencode($drawer_search) ?>" class="btn btn-secondary">Clear Schedule Filter</a><?php endif; ?>
+  <a href="<?= sanitize_output($documents_url) ?>?status=<?= urlencode($filter) ?>&dview=<?= urlencode($doc_view) ?>&sort=pickup&pickup=<?= urlencode($pickup_mode) ?>&pickup_date=<?= urlencode($pickup_date) ?>" class="btn btn-secondary"><i class="fas fa-arrow-down-wide-short"></i> Sort by Pickup Date</a>
+  <?php if ($pickup_mode !== 'all' || $pickup_date || $sort_pickup): ?><a href="<?= sanitize_output($documents_url) ?>?status=<?= urlencode($filter) ?>&dview=<?= urlencode($doc_view) ?>&drawer=<?= urlencode($drawer_search) ?>" class="btn btn-secondary">Clear Schedule Filter</a><?php endif; ?>
 </form>
 
-<form method="GET" class="d-flex gap-2 align-center mb-3">
+<form method="GET" action="<?= sanitize_output($documents_url) ?>" class="d-flex gap-2 align-center mb-3">
   <input type="hidden" name="status" value="<?= sanitize_output($filter) ?>">
   <input type="hidden" name="dview" value="<?= sanitize_output($doc_view) ?>">
   <input type="text" name="drawer" class="form-control" value="<?= sanitize_output($drawer_search) ?>"
          maxlength="100" placeholder="Filter by drawer location..." aria-label="Filter documents by drawer location">
   <button type="submit" class="btn btn-secondary"><i class="fas fa-filter"></i> Filter</button>
   <?php if ($drawer_search): ?>
-  <a href="?status=<?= urlencode($filter) ?>&dview=<?= urlencode($doc_view) ?>" class="btn btn-secondary">Clear</a>
+  <a href="<?= sanitize_output($documents_url) ?>?status=<?= urlencode($filter) ?>&dview=<?= urlencode($doc_view) ?>" class="btn btn-secondary">Clear</a>
   <?php endif; ?>
 </form>
 
@@ -350,8 +351,8 @@ require_once '../includes/header.php';
                 <?php if($row['status']==='APPROVED' && can('approve_document')): ?>
                 <button class="btn btn-icon btn-sm" title="Generate & Print" style="color:var(--primary);" onclick="generateDoc(<?= (int)$row['request_id'] ?>, <?= htmlspecialchars(json_encode($row['preferred_pickup_date'] ?? ''), ENT_QUOTES, 'UTF-8') ?>)"><i class="fas fa-print"></i></button>
                 <?php endif; ?>
-                <?php if($row['status']==='STORED' && can('approve_document') && (empty($row['preferred_pickup_date']) || $row['preferred_pickup_date'] <= date('Y-m-d'))): ?>
-                <button class="btn btn-icon btn-sm" title="Mark as Picked Up" style="color:var(--success);" onclick="openReleaseModal(<?= (int)$row['request_id'] ?>, <?= htmlspecialchars(json_encode($row['request_code']), ENT_QUOTES, 'UTF-8') ?>)"><i class="fas fa-person-walking-arrow-right"></i></button>
+                <?php if($row['status']==='STORED' && can('approve_document')): ?>
+                <button class="btn btn-icon btn-sm" title="Mark as Picked Up" style="color:var(--success);" onclick="openReleaseModal(<?= (int)$row['request_id'] ?>, <?= htmlspecialchars(json_encode($row['request_code']), ENT_QUOTES, 'UTF-8') ?>, <?= htmlspecialchars(json_encode($row['preferred_pickup_date'] ?? ''), ENT_QUOTES, 'UTF-8') ?>)"><i class="fas fa-person-walking-arrow-right"></i></button>
                 <?php endif; ?>
                 <?php if(in_array($row['status'],['PRINTED','STORED','RELEASED'],true) && can('approve_document')): ?>
                 <button class="btn btn-icon btn-sm" title="Reprint" onclick="reprintDoc(<?= $row['request_id'] ?>)"><i class="fas fa-rotate-right"></i></button>
@@ -436,8 +437,8 @@ require_once '../includes/header.php';
                 <?php if($row['status']==='APPROVED' && can('approve_document')): ?>
                 <button class="btn btn-icon btn-sm" title="Generate & Print" style="color:var(--primary);" onclick="generateDoc(<?= (int)$row['request_id'] ?>, <?= htmlspecialchars(json_encode($row['preferred_pickup_date'] ?? ''), ENT_QUOTES, 'UTF-8') ?>)"><i class="fas fa-print"></i></button>
                 <?php endif; ?>
-                <?php if($row['status']==='STORED' && can('approve_document') && (empty($row['preferred_pickup_date']) || $row['preferred_pickup_date'] <= date('Y-m-d'))): ?>
-                <button class="btn btn-icon btn-sm" title="Mark as Picked Up" style="color:var(--success);" onclick="openReleaseModal(<?= (int)$row['request_id'] ?>, <?= htmlspecialchars(json_encode($row['request_code']), ENT_QUOTES, 'UTF-8') ?>)"><i class="fas fa-person-walking-arrow-right"></i></button>
+                <?php if($row['status']==='STORED' && can('approve_document')): ?>
+                <button class="btn btn-icon btn-sm" title="Mark as Picked Up" style="color:var(--success);" onclick="openReleaseModal(<?= (int)$row['request_id'] ?>, <?= htmlspecialchars(json_encode($row['request_code']), ENT_QUOTES, 'UTF-8') ?>, <?= htmlspecialchars(json_encode($row['preferred_pickup_date'] ?? ''), ENT_QUOTES, 'UTF-8') ?>)"><i class="fas fa-person-walking-arrow-right"></i></button>
                 <?php endif; ?>
                 <?php if(in_array($row['status'],['PRINTED','STORED','RELEASED'],true) && can('approve_document')): ?>
                 <button class="btn btn-icon btn-sm" title="Reprint" onclick="reprintDoc(<?= $row['request_id'] ?>)"><i class="fas fa-rotate-right"></i></button>
@@ -462,7 +463,7 @@ require_once '../includes/header.php';
     <?php if($total_pages>1): ?>
     <div class="pagination" style="padding:16px 22px;">
       <?php for($p=1;$p<=$total_pages;$p++): ?>
-        <a href="?status=<?= urlencode($filter) ?>&dview=list&page=<?= $p ?>&drawer=<?= urlencode($drawer_search) ?>&pickup=<?= urlencode($pickup_mode) ?>&pickup_date=<?= urlencode($pickup_date) ?>&sort=<?= $sort_pickup?'pickup':'' ?>" class="page-btn <?= $p==$page?'active':'' ?>"><?= $p ?></a>
+        <a href="<?= sanitize_output($documents_url) ?>?status=<?= urlencode($filter) ?>&dview=list&page=<?= $p ?>&drawer=<?= urlencode($drawer_search) ?>&pickup=<?= urlencode($pickup_mode) ?>&pickup_date=<?= urlencode($pickup_date) ?>&sort=<?= $sort_pickup?'pickup':'' ?>" class="page-btn <?= $p==$page?'active':'' ?>"><?= $p ?></a>
       <?php endfor; ?>
     </div>
     <?php endif; ?>
@@ -530,6 +531,13 @@ require_once '../includes/header.php';
     <div class="modal-body">
       <input type="hidden" id="releaseRequestId">
       <p id="releaseRequestCode" style="margin:0 0 16px;color:var(--text-muted);"></p>
+      <div id="earlyPickupNotice" hidden style="background:#fff3cd;border:1px solid #ffc107;border-radius:8px;padding:12px;margin-bottom:16px;">
+        <p style="margin:0 0 8px;">The scheduled pickup date is <strong id="earlyPickupScheduleDate"></strong>. Confirm only if an emergency requires an early pickup.</p>
+        <label style="display:flex;align-items:flex-start;gap:8px;">
+          <input type="checkbox" id="earlyPickupAcknowledged" style="margin-top:3px;">
+          <span>I confirm this early pickup is approved.</span>
+        </label>
+      </div>
       <div class="form-group">
         <label for="releaseReceivedBy">Received By <span class="req">*</span></label>
         <input type="text" id="releaseReceivedBy" class="form-control" maxlength="150" required placeholder="Resident or authorized representative">
@@ -565,6 +573,9 @@ require_once '../includes/header.php';
 </div>
 
 <script>
+const DOCUMENT_API_URL = <?= json_encode(app_url('documents/api.php')) ?>;
+const DOCUMENT_PRINT_URL = <?= json_encode(app_url('documents/print_request.php')) ?>;
+
 async function updateStatus(id, status, csrf, blotter_acknowledged) {
   const labels = {APPROVED:'approve',REJECTED:'reject'};
   if(!confirm(`Are you sure you want to ${labels[status]} this request?`)) return;
@@ -572,7 +583,7 @@ async function updateStatus(id, status, csrf, blotter_acknowledged) {
   const payload = {request_id:id, status, csrf_token:csrf};
   if (blotter_acknowledged) payload.blotter_acknowledged = 1;
 
-  const res = await apiRequest('documents/api.php?action=update_status', payload);
+  const res = await apiRequest(`${DOCUMENT_API_URL}?action=update_status`, payload);
 
   if (res.success) {
     showToast('success', `Request ${status.toLowerCase()}.`);
@@ -630,6 +641,7 @@ function showBlotterWarning(id, status, csrf, caseCount, message) {
 
 let pendingPrintRequestId = 0;
 let pendingPrintPickupDate = '';
+let pendingReleaseNeedsEarlyAcknowledgement = false;
 const DOCUMENT_SERVER_DATE = <?= json_encode(date('Y-m-d')) ?>;
 
 function editDocumentDrawer(requestId, drawerLocation) {
@@ -643,7 +655,7 @@ async function saveDocumentDrawer() {
   const drawerLocation = document.getElementById('drawerLocationValue').value.trim();
   const button = document.getElementById('saveDrawerLocationButton');
   button.disabled = true;
-  const res = await apiRequest('documents/api.php?action=update_drawer', {
+  const res = await apiRequest(`${DOCUMENT_API_URL}?action=update_drawer`, {
     request_id: requestId,
     drawer_location: drawerLocation,
     csrf_token: '<?= $csrf ?>'
@@ -725,7 +737,7 @@ async function confirmGenerateDoc() {
 
   button.disabled = true;
   try {
-    const res = await apiRequest('documents/print_request.php', {
+    const res = await apiRequest(DOCUMENT_PRINT_URL, {
       request_id: pendingPrintRequestId,
       delivery_method: destination,
       received_by: receivedBy,
@@ -735,8 +747,7 @@ async function confirmGenerateDoc() {
     if (res.success) {
       closeModal('receivedByModal');
       showToast('success','Document generated!');
-      printDocument(res.html);
-      setTimeout(()=>location.reload(),2000);
+      printDocument(res.html, () => location.reload());
     } else {
       showToast('error',res.message||'Failed to generate.');
     }
@@ -747,10 +758,14 @@ async function confirmGenerateDoc() {
   }
 }
 
-function openReleaseModal(requestId, requestCode) {
+function openReleaseModal(requestId, requestCode, preferredPickupDate = '') {
   document.getElementById('releaseRequestId').value = requestId;
   document.getElementById('releaseRequestCode').textContent = `Request ${requestCode} is stored and awaiting pickup.`;
   document.getElementById('releaseReceivedBy').value = '';
+  pendingReleaseNeedsEarlyAcknowledgement = preferredPickupDate !== '' && preferredPickupDate > DOCUMENT_SERVER_DATE;
+  document.getElementById('earlyPickupNotice').hidden = !pendingReleaseNeedsEarlyAcknowledgement;
+  document.getElementById('earlyPickupScheduleDate').textContent = preferredPickupDate;
+  document.getElementById('earlyPickupAcknowledged').checked = false;
   const now = new Date();
   now.setMinutes(now.getMinutes() - now.getTimezoneOffset());
   document.getElementById('releaseDateTime').value = now.toISOString().slice(0, 16);
@@ -766,12 +781,17 @@ async function confirmDocumentRelease() {
     showToast('error', 'Enter the receiving person and release date/time.');
     return;
   }
+  if (pendingReleaseNeedsEarlyAcknowledgement && !document.getElementById('earlyPickupAcknowledged').checked) {
+    showToast('error', 'Confirm the emergency early pickup before continuing.');
+    return;
+  }
   button.disabled = true;
   try {
-    const result = await apiRequest('documents/api.php?action=release_document', {
+    const result = await apiRequest(`${DOCUMENT_API_URL}?action=release_document`, {
       request_id: requestId,
       received_by: receivedBy,
       released_at: releasedAt,
+      early_pickup_acknowledged: pendingReleaseNeedsEarlyAcknowledgement ? 1 : 0,
       csrf_token: '<?= $csrf ?>'
     });
     if (!result.success) {
@@ -789,7 +809,7 @@ async function confirmDocumentRelease() {
 }
 
 async function reprintDoc(id) {
-  const res = await apiRequest('documents/print_request.php',{request_id:id,csrf_token:'<?= $csrf ?>'});
+  const res = await apiRequest(DOCUMENT_PRINT_URL,{request_id:id,csrf_token:'<?= $csrf ?>'});
   if(res.success) printDocument(res.html);
   else showToast('error','Failed to reprint.');
 }

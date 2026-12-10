@@ -1,9 +1,29 @@
--- WBRMAS Database Schema
+-- ============================================================================
+-- WBRMAS Complete Database Schema
 -- Web-Based Barangay Records Management and Audit System
 -- Barangay San Isidro, City of Ilagan, Isabela
+--
+-- This single file combines wbrmas_db.sql and every migration in this folder:
+--   add_blotter_respondent_resident.sql, add_document_drawer_pickup.sql,
+--   add_drawer_and_nonresident_complainant.sql, add_purok.sql,
+--   add_resident_lifecycle_fields.sql, create_drawer_index.sql,
+--   create_financial_reports.sql, create_health_records.sql,
+--   create_resident_portal.sql, create_resident_record_locks.sql,
+--   create_visitor_logbook.sql, add_user_name_fields.sql,
+--   update_blotter_case_fields.sql
+--
+-- HOW TO USE: create an empty database (e.g. wbrmas_db), select it in
+-- phpMyAdmin, then import this file once. It is meant for a fresh, empty
+-- database. No CREATE DATABASE statement is included because the database
+-- name differs between localhost and the hosting server.
+--
+-- Default login: admin / Admin@1234
+-- ============================================================================
 
+SET NAMES utf8mb4;
 
--- Roles
+-- ─── Roles & Users ──────────────────────────────────────────────────────────
+
 CREATE TABLE IF NOT EXISTS tbl_roles (
     role_id INT AUTO_INCREMENT PRIMARY KEY,
     role_name VARCHAR(50) NOT NULL UNIQUE,
@@ -11,12 +31,14 @@ CREATE TABLE IF NOT EXISTS tbl_roles (
     created_at DATETIME DEFAULT CURRENT_TIMESTAMP
 );
 
--- Users
 CREATE TABLE IF NOT EXISTS tbl_users (
     user_id INT AUTO_INCREMENT PRIMARY KEY,
     username VARCHAR(50) NOT NULL UNIQUE,
     password_hash VARBINARY(255) NOT NULL,
     full_name VARCHAR(150) NOT NULL,
+    first_name VARCHAR(80) NOT NULL DEFAULT '',
+    middle_name VARCHAR(80) NOT NULL DEFAULT '',
+    last_name VARCHAR(80) NOT NULL DEFAULT '',
     role_id INT NOT NULL,
     is_active BOOLEAN DEFAULT TRUE,
     failed_attempts INT DEFAULT 0,
@@ -26,7 +48,6 @@ CREATE TABLE IF NOT EXISTS tbl_users (
     FOREIGN KEY (role_id) REFERENCES tbl_roles(role_id)
 );
 
--- Fingerprint Templates
 CREATE TABLE IF NOT EXISTS tbl_fingerprint_templates (
     template_id INT AUTO_INCREMENT PRIMARY KEY,
     user_id INT NOT NULL UNIQUE,
@@ -37,7 +58,8 @@ CREATE TABLE IF NOT EXISTS tbl_fingerprint_templates (
     FOREIGN KEY (user_id) REFERENCES tbl_users(user_id)
 );
 
--- Residents
+-- ─── Residents ──────────────────────────────────────────────────────────────
+
 CREATE TABLE IF NOT EXISTS tbl_residents (
     resident_id INT AUTO_INCREMENT PRIMARY KEY,
     resident_code VARCHAR(20) NOT NULL UNIQUE,
@@ -68,8 +90,10 @@ CREATE TABLE IF NOT EXISTS tbl_residents (
     created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
     updated_at DATETIME DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
     FOREIGN KEY (registered_by) REFERENCES tbl_users(user_id),
-    FOREIGN KEY (household_head_id) REFERENCES tbl_residents(resident_id) ON DELETE SET NULL,
-    FOREIGN KEY (archived_by) REFERENCES tbl_users(user_id) ON DELETE SET NULL
+    CONSTRAINT fk_residents_household_head
+        FOREIGN KEY (household_head_id) REFERENCES tbl_residents(resident_id) ON DELETE SET NULL,
+    CONSTRAINT fk_residents_archived_by
+        FOREIGN KEY (archived_by) REFERENCES tbl_users(user_id) ON DELETE SET NULL
 );
 
 CREATE TABLE IF NOT EXISTS tbl_puroks (
@@ -105,7 +129,23 @@ CREATE TABLE IF NOT EXISTS tbl_resident_portal_accounts (
     FOREIGN KEY (resident_id) REFERENCES tbl_residents(resident_id) ON DELETE CASCADE
 );
 
--- Document Types
+-- Prevents two staff members from editing the same resident record at once.
+CREATE TABLE IF NOT EXISTS tbl_record_locks (
+    lock_id INT AUTO_INCREMENT PRIMARY KEY,
+    resident_id INT NOT NULL,
+    locked_by INT NOT NULL,
+    locked_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    expires_at DATETIME NOT NULL,
+    UNIQUE KEY uq_record_lock_resident (resident_id),
+    INDEX idx_record_lock_expiry (expires_at),
+    CONSTRAINT fk_record_lock_resident
+        FOREIGN KEY (resident_id) REFERENCES tbl_residents(resident_id) ON DELETE CASCADE,
+    CONSTRAINT fk_record_lock_user
+        FOREIGN KEY (locked_by) REFERENCES tbl_users(user_id) ON DELETE CASCADE
+) ENGINE=InnoDB;
+
+-- ─── Documents ──────────────────────────────────────────────────────────────
+
 CREATE TABLE IF NOT EXISTS tbl_document_types (
     type_id INT AUTO_INCREMENT PRIMARY KEY,
     type_name VARCHAR(100) NOT NULL,
@@ -115,7 +155,6 @@ CREATE TABLE IF NOT EXISTS tbl_document_types (
     is_active BOOLEAN DEFAULT TRUE
 );
 
--- Document Requests
 CREATE TABLE IF NOT EXISTS tbl_document_requests (
     request_id INT AUTO_INCREMENT PRIMARY KEY,
     request_code VARCHAR(20) NOT NULL UNIQUE,
@@ -137,7 +176,6 @@ CREATE TABLE IF NOT EXISTS tbl_document_requests (
     FOREIGN KEY (issued_by_user_id) REFERENCES tbl_users(user_id)
 );
 
--- Generated Documents
 CREATE TABLE IF NOT EXISTS tbl_generated_documents (
     generation_id INT AUTO_INCREMENT PRIMARY KEY,
     request_id INT NOT NULL UNIQUE,
@@ -148,7 +186,9 @@ CREATE TABLE IF NOT EXISTS tbl_generated_documents (
     FOREIGN KEY (request_id) REFERENCES tbl_document_requests(request_id)
 );
 
--- Blotter Records
+-- ─── Blotter ────────────────────────────────────────────────────────────────
+
+-- complainant_id is NULL for non-resident complainants (name/address/contact used instead).
 CREATE TABLE IF NOT EXISTS tbl_blotter (
     case_id INT AUTO_INCREMENT PRIMARY KEY,
     case_number VARCHAR(20) NOT NULL UNIQUE,
@@ -158,21 +198,25 @@ CREATE TABLE IF NOT EXISTS tbl_blotter (
     complainant_contact VARCHAR(255) NULL,
     respondent_resident_id INT NULL,
     respondent_name VARCHAR(200),
-    incident_type VARCHAR(100) NOT NULL,
-    incident_description TEXT,
-    incident_date DATE NOT NULL,
-    incident_location VARCHAR(255),
+    case_type VARCHAR(100) NOT NULL,
+    case_description TEXT,
+    case_date DATE NOT NULL,
+    case_location VARCHAR(255),
     resolution_status ENUM('Active','Under Mediation','Resolved','Referred') DEFAULT 'Active',
     resolution_notes TEXT,
+    referred_to VARCHAR(150) NULL,
+    hearing_date DATE NULL,
     filed_at DATETIME DEFAULT CURRENT_TIMESTAMP,
     updated_at DATETIME DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
     filed_by INT,
     FOREIGN KEY (complainant_id) REFERENCES tbl_residents(resident_id),
-    FOREIGN KEY (respondent_resident_id) REFERENCES tbl_residents(resident_id),
+    CONSTRAINT fk_blotter_respondent_resident
+        FOREIGN KEY (respondent_resident_id) REFERENCES tbl_residents(resident_id) ON DELETE SET NULL,
     FOREIGN KEY (filed_by) REFERENCES tbl_users(user_id)
 );
 
--- Audit Logs
+-- ─── Audit & Permissions ────────────────────────────────────────────────────
+
 CREATE TABLE IF NOT EXISTS tbl_audit_logs (
     log_id BIGINT AUTO_INCREMENT PRIMARY KEY,
     user_id INT NULL,
@@ -201,7 +245,22 @@ CREATE TABLE IF NOT EXISTS tbl_user_permissions (
     FOREIGN KEY (user_id) REFERENCES tbl_users(user_id) ON DELETE CASCADE
 );
 
--- Physical Drawer Index
+CREATE TABLE IF NOT EXISTS tbl_visitor_logbook (
+    visitor_id INT AUTO_INCREMENT PRIMARY KEY,
+    full_name TEXT NOT NULL,
+    contact_number TEXT NULL,
+    address TEXT NULL,
+    purpose VARCHAR(50) NOT NULL,
+    person_to_visit VARCHAR(150) NULL,
+    time_in DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    time_out DATETIME NULL,
+    ip_address VARCHAR(45) NULL,
+    created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    INDEX idx_visitor_time_in_id (time_in, visitor_id)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+
+-- ─── Physical Drawer Index ──────────────────────────────────────────────────
+
 CREATE TABLE IF NOT EXISTS tbl_storage_drawers (
     drawer_id INT AUTO_INCREMENT PRIMARY KEY,
     drawer_name VARCHAR(100) NOT NULL UNIQUE,
@@ -230,6 +289,8 @@ CREATE TABLE IF NOT EXISTS tbl_storage_entries (
     FOREIGN KEY (updated_by) REFERENCES tbl_users(user_id) ON DELETE SET NULL
 );
 
+-- ─── Health Records ─────────────────────────────────────────────────────────
+
 -- Health record fields are AES-encrypted by the application before insertion.
 CREATE TABLE IF NOT EXISTS tbl_health_records (
     health_record_id INT AUTO_INCREMENT PRIMARY KEY,
@@ -247,6 +308,8 @@ CREATE TABLE IF NOT EXISTS tbl_health_records (
     FOREIGN KEY (created_by) REFERENCES tbl_users(user_id) ON DELETE SET NULL,
     FOREIGN KEY (updated_by) REFERENCES tbl_users(user_id) ON DELETE SET NULL
 );
+
+-- ─── Financial Reports ──────────────────────────────────────────────────────
 
 CREATE TABLE IF NOT EXISTS tbl_financial_entries (
     financial_entry_id INT AUTO_INCREMENT PRIMARY KEY,
@@ -266,6 +329,8 @@ CREATE TABLE IF NOT EXISTS tbl_financial_entries (
     FOREIGN KEY (updated_by) REFERENCES tbl_users(user_id) ON DELETE SET NULL
 );
 
+-- ─── Backups ────────────────────────────────────────────────────────────────
+
 CREATE TABLE IF NOT EXISTS tbl_backup_config (
     config_id INT PRIMARY KEY,
     schedule ENUM('disabled','daily','weekly') NOT NULL DEFAULT 'disabled',
@@ -274,7 +339,6 @@ CREATE TABLE IF NOT EXISTS tbl_backup_config (
     updated_at DATETIME DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
     FOREIGN KEY (updated_by) REFERENCES tbl_users(user_id) ON DELETE SET NULL
 );
-INSERT IGNORE INTO tbl_backup_config (config_id, schedule, backup_path) VALUES (1, 'disabled', '');
 
 CREATE TABLE IF NOT EXISTS tbl_backup_log (
     backup_log_id INT AUTO_INCREMENT PRIMARY KEY,
@@ -289,15 +353,8 @@ CREATE TABLE IF NOT EXISTS tbl_backup_log (
     FOREIGN KEY (created_by) REFERENCES tbl_users(user_id) ON DELETE SET NULL
 );
 
-INSERT IGNORE INTO tbl_permissions (perm_key, perm_label, perm_group, description) VALUES
-('view_drawer_index', 'View Drawer Index', 'Records', 'View physical drawer folders and filing index entries.'),
-('manage_drawer_index', 'Manage Drawer Index', 'Records', 'Create and edit physical drawer folders and filing index entries.'),
-('view_health_records', 'View Health Records', 'Health', 'View resident-linked encrypted health records and descriptive analytics.'),
-('manage_health_records', 'Manage Health Records', 'Health', 'Add and edit resident-linked health records.'),
-('view_financial_reports', 'View Financial Reports', 'Finance', 'View financial entries, period summaries, and reports.'),
-('manage_financial_reports', 'Manage Financial Reports', 'Finance', 'Create and edit income and expense entries.');
+-- ─── Rate Limits ────────────────────────────────────────────────────────────
 
--- Rate Limits
 CREATE TABLE IF NOT EXISTS tbl_rate_limits (
     id INT AUTO_INCREMENT PRIMARY KEY,
     identifier VARCHAR(100) NOT NULL,
@@ -307,20 +364,52 @@ CREATE TABLE IF NOT EXISTS tbl_rate_limits (
 );
 
 -- ─── Seed Data ──────────────────────────────────────────────────────────────
+
 INSERT INTO tbl_roles (role_name, description) VALUES
 ('System Administrator', 'Full system access including user management, audit trails, and configuration.'),
-('Barangay Staff', 'Access to resident records, document issuance, and blotter management.'),
+('Barangay Official', 'Access to resident records, document issuance, and blotter management.'),
 ('Barangay Treasurer', 'Access to financial reports and financial ledger only.');
 
 -- Default admin: admin / Admin@1234
 INSERT INTO tbl_users (username, password_hash, full_name, role_id, is_active) VALUES
-('admin', '$2y$12$92IXUNpkjO0rOQ5byMi.Ye4oKoEa3Ro9llC/.og/at2.uheWG/igi', 'System Administrator', 1, TRUE);
+('admin', '$2y$12$uq0ZJ0ljx/bhbEHFUfU4W.eFW2n0Iy1CEC0.VSoMVwk72K6TKT/xC', 'System Administrator', 1, TRUE);
 
 INSERT INTO tbl_document_types (type_name, description, requirements, fee) VALUES
 ('Barangay Clearance', 'Certifies the resident has no pending complaints within the barangay.', 'Valid ID, 1 Passport Size Photo', 50.00),
 ('Certificate of Indigency', 'Certifies the resident belongs to an indigent family in the barangay.', 'Valid ID, Proof of Residency', 0.00);
 
--- Cleanup old rate limit entries (event)
+INSERT IGNORE INTO tbl_permissions (perm_key, perm_label, perm_group, description) VALUES
+('view_dashboard', 'View Dashboard', 'General', 'View the staff dashboard.'),
+('view_stats', 'View Statistics', 'General', 'View dashboard statistics.'),
+('view_residents', 'View Residents', 'Residents', 'View resident records.'),
+('view_resident_sensitive', 'View Sensitive Resident Data', 'Residents', 'View sensitive resident information.'),
+('view_documents', 'View Documents', 'Documents', 'View document requests.'),
+('create_document', 'Create Document Requests', 'Documents', 'Create document requests.'),
+('approve_document', 'Approve Document Requests', 'Documents', 'Approve document requests.'),
+('print_document', 'Print Documents', 'Documents', 'Print approved documents.'),
+('view_blotter', 'View Blotter', 'Blotter', 'View blotter records.'),
+('add_blotter', 'Add Blotter Records', 'Blotter', 'Add blotter records.'),
+('update_blotter', 'Update Blotter Records', 'Blotter', 'Update blotter records.'),
+('view_blotter_details', 'View Blotter Details', 'Blotter', 'View sensitive blotter details.'),
+('view_drawer_index', 'View Drawer Index', 'Records', 'View physical drawer folders and filing index entries.'),
+('manage_drawer_index', 'Manage Drawer Index', 'Records', 'Create and edit physical drawer folders and filing index entries.'),
+('view_health_records', 'View Health Records', 'Health', 'View resident-linked encrypted health records and descriptive analytics.'),
+('manage_health_records', 'Manage Health Records', 'Health', 'Add and edit resident-linked health records.'),
+('view_financial_reports', 'View Financial Reports', 'Finance', 'View financial entries, period summaries, and reports.'),
+('manage_financial_reports', 'Manage Financial Reports', 'Finance', 'Create and edit income and expense entries.'),
+('view_visitor_logbook', 'View Visitor Logbook', 'Administration', 'View visitor logbook entries and record visitor time out.');
+
+INSERT IGNORE INTO tbl_storage_drawers (drawer_name) VALUES
+('Drawer 1'),
+('Drawer 2'),
+('Drawer 3'),
+('Drawer 4');
+
+INSERT IGNORE INTO tbl_backup_config (config_id, schedule, backup_path) VALUES (1, 'disabled', '');
+
+-- ─── Scheduled Cleanup ──────────────────────────────────────────────────────
+-- Kept last: some shared hosts deny the EVENT privilege. If this statement
+-- fails there, everything above has already been imported successfully.
 CREATE EVENT IF NOT EXISTS cleanup_rate_limits
 ON SCHEDULE EVERY 1 HOUR
 DO DELETE FROM tbl_rate_limits WHERE attempted_at < DATE_SUB(NOW(), INTERVAL 2 HOUR);

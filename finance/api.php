@@ -1,5 +1,6 @@
 <?php
 require_once __DIR__ . '/../includes/auth_check.php';
+require_once __DIR__ . '/../includes/document_finance.php';
 header('Content-Type: application/json; charset=utf-8');
 
 function financeResponse($success, $message = '', $extra = []) {
@@ -34,15 +35,6 @@ function financeDateValid($date) {
     $parts = explode('-', $date);
     return count($parts) === 3 && checkdate((int)$parts[1], (int)$parts[2], (int)$parts[0]);
 }
-function assessedDocumentFee($type_name, $purpose, $base_fee) {
-    if (stripos($type_name, 'indigency') !== false || stripos($type_name, 'indigent') !== false) return 0.00;
-    if (stripos($type_name, 'clearance') !== false) {
-        if (stripos($purpose, 'student') !== false || stripos($purpose, 'academic') !== false || stripos($purpose, 'school') !== false) return 0.00;
-        if (stripos($purpose, 'loan') !== false) return 100.00;
-    }
-    return max(0, (float)$base_fee);
-}
-
 $action = sanitize_input($_GET['action'] ?? '');
 $conn = getDBConnection();
 $user_id = (int)$_SESSION['user_id'];
@@ -54,19 +46,19 @@ if ($action === 'import_document_fees') {
          FROM tbl_document_requests dr
          JOIN tbl_document_types dt ON dt.type_id=dr.document_type_id
          LEFT JOIN tbl_financial_entries fe ON fe.source_request_id=dr.request_id
-         WHERE dr.status IN ('PRINTED','STORED','RELEASED') AND fe.financial_entry_id IS NULL
+         WHERE dr.status IN ('PRINTED','RELEASED') AND fe.financial_entry_id IS NULL
          ORDER BY dr.processed_at, dr.requested_at, dr.request_id"
     );
     if (!$rows) financeResponse(false, 'Could not load issued document fees.');
     $insert = $conn->prepare(
         "INSERT IGNORE INTO tbl_financial_entries
          (entry_type, category, amount, entry_date, description, source_request_id, created_by, updated_by)
-         VALUES ('INCOME', 'Document Issuance Fees (Assessed)', ?, ?, ?, ?, ?, ?)"
+         VALUES ('INCOME', 'Document Issuance Fees', ?, ?, ?, ?, ?, ?)"
     );
     if (!$insert) financeResponse(false, 'Could not prepare fee import.');
     $imported = 0;
     while ($row = $rows->fetch_assoc()) {
-        $amount = assessedDocumentFee($row['type_name'], (string)$row['purpose'], $row['fee']);
+        $amount = assessed_document_fee($row['type_name'], (string)$row['purpose'], $row['fee']);
         if ($amount <= 0) continue;
         $event_date = $row['processed_at'] ?: $row['requested_at'];
         $entry_date = date('Y-m-d', strtotime($event_date));

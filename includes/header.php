@@ -6,6 +6,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <title><?= $page_title ?? 'WBRMAS' ?> – Barangay San Isidro</title>
 <base href="<?= htmlspecialchars(app_url(), ENT_QUOTES, 'UTF-8') ?>">
+<link rel="icon" type="image/png" sizes="256x256" href="<?= htmlspecialchars(app_url('assets/img/favicon.png'), ENT_QUOTES, 'UTF-8') ?>?v=<?= filemtime(__DIR__ . '/../assets/img/favicon.png') ?>">
 <link rel="stylesheet" href="<?= htmlspecialchars(app_url('assets/css/main.css'), ENT_QUOTES, 'UTF-8') ?>?v=<?= filemtime(__DIR__ . '/../assets/css/main.css') ?>">
 <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.5.0/css/all.min.css"
       integrity="sha512-Avb2QiuDEEvB4bZJYdft2mNjVShBftLdPG8FJ0V7irTLQ8Uo0qcPxh4Plq7G5tGm0rU+1SPhVotteLpBERwTkw=="
@@ -82,7 +83,7 @@
       <i class="fas fa-boxes-stacked"></i><span>Drawer Index</span>
     </a>
     <?php endif; ?>
-    <?php if (in_array($_SESSION['role_name'] ?? '', ['System Administrator', 'Barangay Staff'], true) && can('view_health_records')): ?>
+    <?php if (in_array($_SESSION['role_name'] ?? '', ['System Administrator', 'Barangay Official', 'Barangay Staff'], true) && can('view_health_records')): ?>
     <a href="health/index.php" class="nav-item <?= $active_page === 'health' ? 'active' : '' ?>">
       <i class="fas fa-heart-pulse"></i><span>Health Records</span>
     </a>
@@ -93,7 +94,7 @@
     </a>
     <?php endif; ?>
 
-    <?php if (is_admin() || can('manage_users') || can('view_audit') || can('view_analytics')): ?>
+    <?php if (is_admin() || can('manage_users') || can('view_audit') || can('view_analytics') || can('view_visitor_logbook')): ?>
     <div class="nav-section-label">Administration</div>
     <?php if (is_admin() || can('manage_users')): ?>
     <a href="admin/users.php" class="nav-item <?= $active_page === 'users' ? 'active' : '' ?>">
@@ -119,6 +120,11 @@
     </a>
     <a href="admin/backup.php" class="nav-item <?= $active_page === 'backup' ? 'active' : '' ?>">
       <i class="fas fa-database"></i><span>DB Backup</span>
+    </a>
+    <?php endif; ?>
+    <?php if (can('view_visitor_logbook')): ?>
+    <a href="admin/visitor_logbook.php" class="nav-item <?= $active_page === 'visitor_logbook' ? 'active' : '' ?>">
+      <i class="fas fa-clipboard-list"></i><span>Visitor Logbook</span>
     </a>
     <?php endif; ?>
     <?php endif; ?>

@@ -213,7 +213,9 @@ setInterval(loadNotifications, 60000);
 })();
 
 // ── Print Preview ────────────────────────────────────────────────────────────
-window.printDocument = function(html) {
+window._pendingPrintPreviewClose = null;
+window.printDocument = function(html, onClose) {
+  window._pendingPrintPreviewClose = typeof onClose === 'function' ? onClose : null;
   let overlay = document.getElementById('previewModalOverlay');
   if (!overlay) {
     overlay = document.createElement('div');
@@ -241,11 +243,26 @@ window.printDocument = function(html) {
 };
 window.closePreview = function() {
   document.getElementById('previewModalOverlay')?.classList.remove('show');
+  const onClose = window._pendingPrintPreviewClose;
+  window._pendingPrintPreviewClose = null;
+  if (onClose) onClose();
 };
 window.confirmPrint = function() {
-  closePreview();
   const pw = window.open('','_blank','width=900,height=700,scrollbars=yes');
-  if (pw) { pw.document.write(window._pendingPrintHtml); pw.document.close(); pw.focus(); setTimeout(()=>pw.print(),600); }
+  if (!pw) {
+    showToast('error', 'Allow pop-ups for this site to print the document.');
+    return;
+  }
+  pw.document.write(window._pendingPrintHtml);
+  pw.document.close();
+  pw.focus();
+  pw.onafterprint = function() {
+    const onClose = window._pendingPrintPreviewClose;
+    window._pendingPrintPreviewClose = null;
+    if (onClose) onClose();
+  };
+  document.getElementById('previewModalOverlay')?.classList.remove('show');
+  setTimeout(()=>pw.print(),600);
 };
 
 // ── Skeleton Loader ──────────────────────────────────────────────────────────

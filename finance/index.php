@@ -10,7 +10,34 @@ if (!in_array($_SESSION['role_name'] ?? '', ['System Administrator', 'Barangay T
 require_permission('view_financial_reports');
 
 $conn = getDBConnection();
+require_once '../includes/document_finance.php';
+$sync_user_id = (int)$_SESSION['user_id'];
+$sync_rows = $conn->query(
+    "SELECT dr.request_id, dr.request_code, dr.purpose, dr.processed_at, dr.requested_at,
+            dt.type_name, dt.fee
+     FROM tbl_document_requests dr
+     JOIN tbl_document_types dt ON dt.type_id=dr.document_type_id
+     LEFT JOIN tbl_financial_entries fe ON fe.source_request_id=dr.request_id
+     WHERE dr.status IN ('PRINTED','RELEASED') AND fe.financial_entry_id IS NULL
+     ORDER BY dr.processed_at, dr.requested_at"
+);
+if ($sync_rows) {
+    while ($sync_row = $sync_rows->fetch_assoc()) {
+        $event_date = $sync_row['processed_at'] ?: $sync_row['requested_at'];
+        record_assessed_document_fee(
+            $conn,
+            (int)$sync_row['request_id'],
+            (string)$sync_row['request_code'],
+            (string)$sync_row['type_name'],
+            (string)$sync_row['purpose'],
+            $sync_row['fee'],
+            $sync_user_id,
+            $event_date ? date('Y-m-d', strtotime($event_date)) : date('Y-m-d')
+        );
+    }
+}
 $csrf = generate_csrf_token();
+$finance_url = app_url('finance/index.php');
 $can_manage = can('manage_financial_reports');
 $month_start = date('Y-m-01');
 $month_end = date('Y-m-t');
@@ -71,16 +98,16 @@ require_once '../includes/header.php';
   </div>
 </div>
 
-<form method="GET" class="card mb-3 no-print">
+<form method="GET" action="<?= sanitize_output($finance_url) ?>" class="card mb-3 no-print">
   <div class="card-body d-flex gap-2 align-center flex-wrap" style="padding:14px 18px;">
     <label class="d-flex align-center gap-2">From <input type="date" name="from" class="form-control" required value="<?= sanitize_output($date_from) ?>"></label>
     <label class="d-flex align-center gap-2">To <input type="date" name="to" class="form-control" required value="<?= sanitize_output($date_to) ?>"></label>
     <button type="submit" class="btn btn-secondary"><i class="fas fa-filter"></i> Apply Range</button>
-    <a href="?from=<?= date('Y-m-01') ?>&to=<?= date('Y-m-t') ?>" class="btn btn-secondary">This Month</a>
-    <a href="?from=<?= date('Y-01-01') ?>&to=<?= date('Y-03-31') ?>" class="btn btn-secondary">Q1</a>
-    <a href="?from=<?= date('Y-04-01') ?>&to=<?= date('Y-06-30') ?>" class="btn btn-secondary">Q2</a>
-    <a href="?from=<?= date('Y-07-01') ?>&to=<?= date('Y-09-30') ?>" class="btn btn-secondary">Q3</a>
-    <a href="?from=<?= date('Y-10-01') ?>&to=<?= date('Y-12-31') ?>" class="btn btn-secondary">Q4</a>
+    <a href="<?= sanitize_output($finance_url) ?>?from=<?= date('Y-m-01') ?>&to=<?= date('Y-m-t') ?>" class="btn btn-secondary">This Month</a>
+    <a href="<?= sanitize_output($finance_url) ?>?from=<?= date('Y-01-01') ?>&to=<?= date('Y-03-31') ?>" class="btn btn-secondary">Q1</a>
+    <a href="<?= sanitize_output($finance_url) ?>?from=<?= date('Y-04-01') ?>&to=<?= date('Y-06-30') ?>" class="btn btn-secondary">Q2</a>
+    <a href="<?= sanitize_output($finance_url) ?>?from=<?= date('Y-07-01') ?>&to=<?= date('Y-09-30') ?>" class="btn btn-secondary">Q3</a>
+    <a href="<?= sanitize_output($finance_url) ?>?from=<?= date('Y-10-01') ?>&to=<?= date('Y-12-31') ?>" class="btn btn-secondary">Q4</a>
   </div>
 </form>
 
