@@ -1,5 +1,5 @@
 <?php
-require_once 'config/security.php';
+require_once __DIR__ . '/config/security.php';
 secure_session_start();
 if (isset($_SESSION['user_id'])) {
     header('Location: dashboard.php');
@@ -39,13 +39,17 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && ($_POST['action'] ?? '') === 'finge
         $uid = (int)$_SESSION['pending_uid'];
         $conn = getDBConnection();
         $stmt = $conn->prepare(
-            "SELECT u.user_id, u.username, u.full_name, u.role_id, r.role_name
+            "SELECT u.user_id, u.username, u.full_name, u.role_id, u.locked_until, r.role_name
              FROM tbl_users u JOIN tbl_roles r ON u.role_id=r.role_id
              WHERE u.user_id=? AND u.is_active=1"
         );
         $stmt->bind_param("i", $uid); $stmt->execute();
         $user = $stmt->get_result()->fetch_assoc(); $stmt->close();
         if (!$user) { $error = 'Session error. Please sign in again.'; }
+        elseif (!empty($user['locked_until']) && strtotime($user['locked_until']) > time()) {
+            unset($_SESSION['pending_uid'], $_SESSION['pending_user'], $_SESSION['pending_started'], $_SESSION['pending_login_method'], $_SESSION['fingerprint_verified']);
+            $error = 'Invalid credentials.';
+        }
         else finish_staff_login($user, 'fingerprint');
     }
     $csrf = generate_csrf_token();
@@ -77,9 +81,8 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && ($_POST['action'] ?? '') === 'finge
                 if (!$user || !$user['is_active']) {
                     $error = 'Invalid credentials.';
                     write_audit_log(null, 'LOGIN_FAILED', $username, 'User not found or inactive');
-                } elseif ($user['locked_until'] && strtotime($user['locked_until']) > time()) {
-                    $remaining = ceil((strtotime($user['locked_until']) - time()) / 60);
-                    $error = "Account locked. Try again in $remaining minute(s).";
+                } elseif (!empty($user['locked_until']) && strtotime($user['locked_until']) > time()) {
+                    $error = 'Invalid credentials.';
                 } elseif (!password_verify($password, $user['password_hash'])) {
                     $attempts = $user['failed_attempts'] + 1;
                     $lock_sql  = $attempts >= MAX_LOGIN_ATTEMPTS
@@ -87,9 +90,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && ($_POST['action'] ?? '') === 'finge
                         : "";
                     $upd = $conn->prepare("UPDATE tbl_users SET failed_attempts=? $lock_sql WHERE user_id=?");
                     $upd->bind_param("ii", $attempts, $user['user_id']); $upd->execute(); $upd->close();
-                    $error = $attempts >= MAX_LOGIN_ATTEMPTS
-                        ? 'Account locked after '.MAX_LOGIN_ATTEMPTS.' failed attempts.'
-                        : 'Invalid credentials. Attempt '.$attempts.'/'.MAX_LOGIN_ATTEMPTS.'.';
+                    $error = 'Invalid credentials.';
                     write_audit_log($user['user_id'], 'LOGIN_FAILED', $username, "Attempt $attempts");
                 } else {
                     finish_staff_login($user, 'username and password');

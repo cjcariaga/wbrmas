@@ -111,6 +111,9 @@
     </a>
     <?php endif; ?>
     <?php if (is_admin()): ?>
+    <a href="admin/resident_categories.php" class="nav-item <?= $active_page === 'resident_categories' ? 'active' : '' ?>">
+      <i class="fas fa-sliders"></i><span>Resident Categories</span>
+    </a>
     <a href="admin/masterlist.php" class="nav-item <?= $active_page === 'masterlist' ? 'active' : '' ?>">
       <i class="fas fa-list-ol"></i><span>Master List</span>
     </a>

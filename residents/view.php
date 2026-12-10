@@ -20,10 +20,12 @@ if (!$r) { header('Location: index.php'); exit; }
 // Decrypt PII
 $r['first_name']     = aes_decrypt($r['first_name']);
 $r['middle_name']    = aes_decrypt($r['middle_name']);
+$r['middle_name']    = trim($r['middle_name']) !== '' ? $r['middle_name'] : 'N/A';
 $r['last_name']      = aes_decrypt($r['last_name']);
+$r['suffix']         = aes_decrypt($r['suffix'] ?? '');
 $r['birth_date']     = aes_decrypt($r['birth_date']);
 $r['contact_number'] = aes_decrypt($r['contact_number']);
-$full_name = trim($r['last_name'].', '.$r['first_name'].($r['middle_name'] ? ' '.$r['middle_name'] : ''));
+$full_name = trim($r['last_name'].', '.$r['first_name'].($r['middle_name'] ? ' '.$r['middle_name'] : '').(!empty($r['suffix']) ? ' '.$r['suffix'] : ''));
 $age = resident_age_from_birth_date($r['birth_date']);
 $age_group = resident_age_group_from_age($age);
 
@@ -131,7 +133,7 @@ require_once '../includes/header.php';
         </div>
 
         <h3 style="font-size:1rem;font-weight:700;color:var(--primary);margin-bottom:4px;">
-          <?= sanitize_output($r['first_name'].' '.($r['middle_name']?$r['middle_name'].' ':'').$r['last_name']) ?>
+          <?= sanitize_output($r['first_name'].' '.($r['middle_name']?$r['middle_name'].' ':'').$r['last_name'].(!empty($r['suffix']) ? ' '.$r['suffix'] : '')) ?>
         </h3>
         <code style="font-size:.78rem;color:var(--text-muted);"><?= sanitize_output($r['resident_code']) ?></code>
 
@@ -153,6 +155,8 @@ require_once '../includes/header.php';
         <div style="margin-top:16px;text-align:left;font-size:.82rem;line-height:2.1;border-top:1px solid var(--border);padding-top:12px;">
           <div><i class="fas fa-map-marker-alt" style="width:16px;color:var(--primary-light);"></i>
             <strong>Purok:</strong> <?= sanitize_output($r['purok'] ?: '—') ?></div>
+          <div><i class="fas fa-people-roof" style="width:16px;color:var(--primary-light);"></i>
+            <strong>Sector:</strong> <?= sanitize_output($r['sector'] ?: '—') ?></div>
           <div><i class="fas fa-box-archive" style="width:16px;color:var(--primary-light);"></i>
             <strong>Drawer Location:</strong> <?= sanitize_output($r['drawer_location'] ?? '—') ?: '—' ?></div>
           <div><i class="fas fa-cake-candles" style="width:16px;color:var(--primary-light);"></i>

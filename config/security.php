@@ -28,17 +28,39 @@ function app_url($path = '') {
 // ─── AES-256 Field-Level Encryption ───────────────────────────────────────────
 function aes_encrypt($plaintext) {
     if ($plaintext === null || $plaintext === '') return '';
-    $iv = openssl_random_pseudo_bytes(16);
-    $encrypted = openssl_encrypt($plaintext, 'AES-256-CBC', AES_SECRET_KEY, OPENSSL_RAW_DATA, $iv);
+    if (!function_exists('openssl_encrypt')) {
+        throw new RuntimeException('The PHP OpenSSL extension is required for field encryption.');
+    }
+    $iv = random_bytes(16);
+    $encrypted = openssl_encrypt((string)$plaintext, 'AES-256-CBC', AES_SECRET_KEY, OPENSSL_RAW_DATA, $iv);
+    if ($encrypted === false) {
+        throw new RuntimeException('Unable to encrypt a database field.');
+    }
     return base64_encode($iv . $encrypted);
 }
 
 function aes_decrypt($ciphertext) {
     if ($ciphertext === null || $ciphertext === '') return '';
-    $data = base64_decode($ciphertext);
+    if (!function_exists('openssl_decrypt')) {
+        throw new RuntimeException('The PHP OpenSSL extension is required for field decryption.');
+    }
+    if (!is_string($ciphertext)) {
+        if (!is_scalar($ciphertext)) {
+            throw new RuntimeException('Encrypted database value is not a string.');
+        }
+        $ciphertext = (string)$ciphertext;
+    }
+    $data = base64_decode($ciphertext, true);
+    if ($data === false || strlen($data) <= 16) {
+        throw new RuntimeException('Encrypted database value is malformed.');
+    }
     $iv = substr($data, 0, 16);
     $encrypted = substr($data, 16);
-    return openssl_decrypt($encrypted, 'AES-256-CBC', AES_SECRET_KEY, OPENSSL_RAW_DATA, $iv);
+    $plaintext = openssl_decrypt($encrypted, 'AES-256-CBC', AES_SECRET_KEY, OPENSSL_RAW_DATA, $iv);
+    if ($plaintext === false) {
+        throw new RuntimeException('Unable to decrypt a database field.');
+    }
+    return $plaintext;
 }
 
 // ─── HMAC-SHA256 Audit Log Signing ────────────────────────────────────────────
@@ -67,11 +89,14 @@ function sanitize_input($input) {
     if (is_array($input)) {
         return array_map('sanitize_input', $input);
     }
-    return htmlspecialchars(strip_tags(trim($input)), ENT_QUOTES, 'UTF-8');
+    if ($input === null) $input = '';
+    if (!is_scalar($input)) return '';
+    return htmlspecialchars(strip_tags(trim((string)$input)), ENT_QUOTES, 'UTF-8');
 }
 
 function sanitize_output($output) {
-    return htmlspecialchars($output ?? '', ENT_QUOTES, 'UTF-8');
+    if ($output !== null && !is_scalar($output)) return '';
+    return htmlspecialchars((string)($output ?? ''), ENT_QUOTES, 'UTF-8');
 }
 
 // ─── Rate Limiting ────────────────────────────────────────────────────────────

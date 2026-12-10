@@ -1,5 +1,5 @@
 <?php
-require_once '../config/security.php';
+require_once __DIR__ . '/../config/security.php';
 secure_session_start();
 header('Content-Type: application/json');
 
@@ -15,42 +15,112 @@ if (!verify_csrf_token($_POST['csrf_token'] ?? $_GET['csrf_token'] ?? '')) {
 }
 
 $action = $_GET['action'] ?? '';
+if (in_array($action, ['add', 'update', 'archive', 'get', 'get_heads'], true)
+    && (!function_exists('openssl_encrypt') || !function_exists('openssl_decrypt'))) {
+    error_log('Resident API requires the PHP OpenSSL extension.');
+    http_response_code(500);
+    echo json_encode(['success'=>false,'message'=>'The server must enable the PHP OpenSSL extension to process resident data.']);
+    exit;
+}
 $conn   = getDBConnection();
 $uid    = (int)$_SESSION['user_id'];
 
+function is_valid_resident_birth_date($date) {
+    if (!is_string($date) || !preg_match('/^\d{4}-\d{2}-\d{2}$/D', $date)) {
+        return false;
+    }
+    [$year, $month, $day] = array_map('intval', explode('-', $date));
+    return checkdate($month, $day, $year) && $date <= date('Y-m-d');
+}
+
+function resident_category_exists($conn, $table, $name) {
+    if (!in_array($table, ['tbl_puroks', 'tbl_sectors'], true) || !is_string($name)) return false;
+    if ($name === '') return true;
+    $stmt = $conn->prepare("SELECT 1 FROM $table WHERE name=? LIMIT 1");
+    if (!$stmt) return false;
+    $stmt->bind_param('s', $name);
+    $stmt->execute();
+    $exists = (bool)$stmt->get_result()->fetch_row();
+    $stmt->close();
+    return $exists;
+}
+
+function resident_post_text($key) {
+    $value = $_POST[$key] ?? '';
+    return is_string($value) ? sanitize_input($value) : '';
+}
+
 // ── Photo upload helper ───────────────────────────────────────────────────────
 function handle_photo_upload($file_key, $old_path = null) {
-    if (empty($_FILES[$file_key]['name'])) return [null, null]; // no upload
+    if (!isset($_FILES[$file_key])) return [null, null];
 
     $file = $_FILES[$file_key];
+    $upload_error = (int)($file['error'] ?? UPLOAD_ERR_NO_FILE);
+    if ($upload_error === UPLOAD_ERR_NO_FILE) return [null, null];
+    if ($upload_error !== UPLOAD_ERR_OK) {
+        error_log('Resident photo upload failed with PHP upload error ' . $upload_error . '.');
+        return [null, 'Photo upload failed. Please try a smaller image.'];
+    }
+
+    $tmp_path = $file['tmp_name'] ?? '';
+    if (!is_string($tmp_path) || $tmp_path === '' || !is_uploaded_file($tmp_path)) {
+        error_log('Resident photo upload has no valid temporary file.');
+        return [null, 'Uploaded photo is unavailable. Please try again.'];
+    }
 
     // Size check (2 MB)
-    if ($file['size'] > 2 * 1024 * 1024) {
+    if ((int)($file['size'] ?? 0) > 2 * 1024 * 1024) {
         return [null, 'Photo must be under 2MB.'];
     }
 
-    // Validate via magic bytes — never trust mime from $_FILES
-    $finfo = finfo_open(FILEINFO_MIME_TYPE);
-    $mime  = finfo_file($finfo, $file['tmp_name']);
-    finfo_close($finfo);
     $allowed = ['image/jpeg', 'image/png'];
-    if (!in_array($mime, $allowed)) {
+    if (!function_exists('getimagesize')) {
+        error_log('Resident photo validation requires getimagesize().');
+        return [null, 'Photo validation is unavailable on the server.'];
+    }
+
+    $img_info = @getimagesize($tmp_path);
+    if (!is_array($img_info)) {
+        return [null, 'Uploaded file is not a valid image.'];
+    }
+    $mime = $img_info['mime'] ?? '';
+    if (!in_array($mime, $allowed, true)) {
         return [null, 'Only JPG and PNG images are allowed.'];
     }
 
-    // Check it is a real image
-    $img_info = @getimagesize($file['tmp_name']);
-    if ($img_info === false) {
-        return [null, 'Uploaded file is not a valid image.'];
+    // Fileinfo is preferred, with the image header MIME as a fallback.
+    if (function_exists('finfo_open')) {
+        $finfo = @finfo_open(FILEINFO_MIME_TYPE);
+        if ($finfo !== false) {
+            $detected_mime = @finfo_file($finfo, $tmp_path);
+            finfo_close($finfo);
+            if (!is_string($detected_mime) || $detected_mime !== $mime) {
+                return [null, 'Uploaded file is not a valid image.'];
+            }
+        }
     }
 
     $ext      = ($mime === 'image/png') ? 'png' : 'jpg';
     $filename = 'res_' . bin2hex(random_bytes(8)) . '.' . $ext;
-    $dir      = __DIR__ . '/../uploads/residents/';
+    $dir      = __DIR__ . '/../uploads/residents';
 
-    if (!is_dir($dir)) mkdir($dir, 0755, true);
+    if (!is_dir($dir)) {
+        error_clear_last();
+        if (!@mkdir($dir, 0755, true) && !is_dir($dir)) {
+            $mkdir_error = error_get_last();
+            error_log('Unable to create resident upload directory: ' . ($mkdir_error['message'] ?? 'unknown error'));
+            return [null, 'Resident photo directory is unavailable.'];
+        }
+    }
+    if (!is_writable($dir)) {
+        error_log('Resident upload directory is not writable.');
+        return [null, 'Resident photo directory is not writable.'];
+    }
 
-    if (!move_uploaded_file($file['tmp_name'], $dir . $filename)) {
+    error_clear_last();
+    if (!@move_uploaded_file($tmp_path, $dir . DIRECTORY_SEPARATOR . $filename)) {
+        $move_error = error_get_last();
+        error_log('Unable to save resident photo: ' . ($move_error['message'] ?? 'unknown error'));
         return [null, 'Failed to save photo.'];
     }
 
@@ -62,28 +132,78 @@ function handle_photo_upload($file_key, $old_path = null) {
     return ['uploads/residents/' . $filename, null];
 }
 
+// ── ADMIN: Add a resident category ────────────────────────────────────────────
+if ($action === 'add_category') {
+    if (($_SESSION['role_name'] ?? '') !== 'System Administrator') {
+        http_response_code(403);
+        echo json_encode(['success'=>false,'message'=>'Only the system administrator can manage resident categories.']);
+        exit;
+    }
+    $type_input = $_POST['type'] ?? '';
+    $type = is_string($type_input) ? $type_input : '';
+    $table = ['purok' => 'tbl_puroks', 'sector' => 'tbl_sectors'][$type] ?? null;
+    $name_input = $_POST['name'] ?? '';
+    $name = is_string($name_input) ? trim(sanitize_input($name_input)) : '';
+    if (!$table || $name === '' || strcasecmp($name, 'Unassigned') === 0
+        || !preg_match("/^[\p{L}\p{N} .'-]{1,80}$/u", $name)) {
+        echo json_encode(['success'=>false,'message'=>'Enter a valid category name (up to 80 letters, numbers, spaces, periods, apostrophes, or hyphens).']);
+        exit;
+    }
+    $stmt = $conn->prepare("INSERT INTO $table (name, created_by) VALUES (?, ?)");
+    if (!$stmt) {
+        error_log('Resident category insert prepare failed: ' . $conn->error);
+        http_response_code(500);
+        echo json_encode(['success'=>false,'message'=>'Unable to add category. Run the resident category database migration.']);
+        exit;
+    }
+    $stmt->bind_param('si', $name, $uid);
+    if (!$stmt->execute()) {
+        $duplicate = $stmt->errno === 1062;
+        if (!$duplicate) error_log('Resident category insert failed: ' . $stmt->error);
+        $stmt->close();
+        echo json_encode(['success'=>false,'message'=>$duplicate ? 'That category already exists.' : 'Unable to add category.']);
+        exit;
+    }
+    $stmt->close();
+    write_audit_log($uid, 'ADD_RESIDENT_CATEGORY', $type, 'Name:' . $name);
+    echo json_encode(['success'=>true]);
+}
+
 // ── ADD ───────────────────────────────────────────────────────────────────────
-if ($action === 'add') {
+elseif ($action === 'add') {
     $first   = sanitize_input($_POST['first_name']     ?? '');
-    $middle  = sanitize_input($_POST['middle_name']    ?? '');
+    $middle  = resident_post_text('middle_name');
+    $middle  = trim($middle) === '' ? 'N/A' : $middle;
     $last    = sanitize_input($_POST['last_name']      ?? '');
-    $bdate   = $_POST['birth_date']                    ?? '';
+    $suffix  = resident_post_text('suffix');
+    $bdate_input = $_POST['birth_date'] ?? '';
+    $bdate   = is_string($bdate_input) ? $bdate_input : '';
     $sex     = sanitize_input($_POST['sex']            ?? '');
     $civil   = sanitize_input($_POST['civil_status']   ?? '');
     $contact = sanitize_input($_POST['contact_number'] ?? '');
     $email   = sanitize_input($_POST['email']          ?? '');
     $address = sanitize_input($_POST['address']        ?? '');
-    $purok   = sanitize_input($_POST['purok']          ?? '');
+    $purok   = resident_post_text('purok');
+    $sector  = resident_post_text('sector');
     $years   = (int)($_POST['years_of_residency']      ?? 0);
     $indigent= (int)($_POST['is_indigent']             ?? 0);
     $is_head = (int)($_POST['is_head_of_family']       ?? 0);
     $hh_id   = (int)($_POST['household_head_id']       ?? 0);
 
-    if (!$first || !$last || !$bdate) {
+    if (!$first || !$last || $bdate === '') {
         echo json_encode(['success'=>false,'message'=>'First name, last name, and birth date are required.']); exit;
     }
-    if (!preg_match('/^\d{4}-\d{2}-\d{2}$/', $bdate)) {
+    if (!is_valid_resident_birth_date($bdate)) {
         echo json_encode(['success'=>false,'message'=>'Invalid date format.']); exit;
+    }
+    if (!preg_match("/^[\p{L} .'-]+$/u", $first) || !preg_match("/^(N\/A|[\p{L} .'-]+)$/u", $middle)
+        || !preg_match("/^[\p{L} .'-]+$/u", $last)
+        || ($suffix !== '' && !preg_match("/^[\p{L}\p{N} .'-]+$/u", $suffix))) {
+        echo json_encode(['success'=>false,'message'=>'Check the first, middle, last name, and suffix fields.']); exit;
+    }
+    if ($purok === '' || !resident_category_exists($conn, 'tbl_puroks', $purok)
+        || !resident_category_exists($conn, 'tbl_sectors', $sector)) {
+        echo json_encode(['success'=>false,'message'=>'Select an available purok and sector.']); exit;
     }
 
     // Photo upload
@@ -105,23 +225,26 @@ if ($action === 'add') {
     $hh_id_val = $hh_id > 0 ? $hh_id : null;
     $photo_path = $photo_path ?? '';
 
+    $initial_status = ($_SESSION['role_name'] ?? '') === 'System Administrator'
+        ? 'Active'
+        : 'Pending Verification';
     $stmt = $conn->prepare(
         "INSERT INTO tbl_residents
-         (resident_code,first_name,middle_name,last_name,birth_date,sex,civil_status,
-          contact_number,email,address,purok,years_of_residency,is_indigent,photo_path,
+         (resident_code,first_name,middle_name,last_name,suffix,birth_date,sex,civil_status,
+          contact_number,email,address,purok,sector,years_of_residency,is_indigent,photo_path,
           is_head_of_family,household_head_id,record_status,registered_by)
-         VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,'Pending Verification',?)"
+         VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)"
     );
     if (!$stmt) {
         echo json_encode(['success'=>false,'message'=>'DB prepare error: '.$conn->error]); exit;
     }
     $ef = aes_encrypt($first); $em = aes_encrypt($middle);
-    $el = aes_encrypt($last);  $eb = aes_encrypt($bdate);
+    $el = aes_encrypt($last);  $es = aes_encrypt($suffix); $eb = aes_encrypt($bdate);
     $ec = aes_encrypt($contact);
-    // 17 params: s×11 + i×2 (years,indigent) + s (photo_path) + i×3 (is_head,hh_id_val,uid)
-    $stmt->bind_param("sssssssssssiisiii",
-        $code,$ef,$em,$el,$eb,$sex,$civil,$ec,$email,$address,$purok,
-        $years,$indigent,$photo_path,$is_head,$hh_id_val,$uid
+    // 20 params: s×13, i×2, s, i×2, s, i
+    $stmt->bind_param(str_repeat('s', 13) . 'iisiisi',
+        $code,$ef,$em,$el,$es,$eb,$sex,$civil,$ec,$email,$address,$purok,$sector,
+        $years,$indigent,$photo_path,$is_head,$hh_id_val,$initial_status,$uid
     );
 
     if ($stmt->execute()) {
@@ -145,16 +268,39 @@ elseif ($action === 'update') {
         echo json_encode(['success'=>false,'message'=>'Access denied. Only administrators can edit residents.']); exit;
     }
     $rid     = (int)($_POST['resident_id']             ?? 0);
+
+    // Prevent a save while another administrator holds the record lock.
+    $conn->query("DELETE FROM tbl_record_locks WHERE expires_at < NOW()");
+    $lock_stmt = $conn->prepare(
+        "SELECT locked_by FROM tbl_record_locks WHERE resident_id=? LIMIT 1"
+    );
+    if ($lock_stmt) {
+        $lock_stmt->bind_param("i", $rid);
+        if ($lock_stmt->execute()) {
+            $lock_result = $lock_stmt->get_result();
+            $active_lock = $lock_result ? $lock_result->fetch_assoc() : null;
+            if ($active_lock && (int)$active_lock['locked_by'] !== $uid) {
+                $lock_stmt->close();
+                echo json_encode(['success'=>false,'message'=>'This record is locked by another administrator.']); exit;
+            }
+        }
+        $lock_stmt->close();
+    }
+
     $first   = sanitize_input($_POST['first_name']     ?? '');
-    $middle  = sanitize_input($_POST['middle_name']    ?? '');
+    $middle  = resident_post_text('middle_name');
+    $middle  = trim($middle) === '' ? 'N/A' : $middle;
     $last    = sanitize_input($_POST['last_name']      ?? '');
-    $bdate   = $_POST['birth_date']                    ?? '';
+    $suffix  = resident_post_text('suffix');
+    $bdate_input = $_POST['birth_date'] ?? '';
+    $bdate   = is_string($bdate_input) ? $bdate_input : '';
     $sex     = sanitize_input($_POST['sex']            ?? '');
     $civil   = sanitize_input($_POST['civil_status']   ?? '');
     $contact = sanitize_input($_POST['contact_number'] ?? '');
     $email   = sanitize_input($_POST['email']          ?? '');
     $address = sanitize_input($_POST['address']        ?? '');
-    $purok   = sanitize_input($_POST['purok']          ?? '');
+    $purok   = resident_post_text('purok');
+    $sector  = resident_post_text('sector');
     $drawer  = sanitize_input($_POST['drawer_location'] ?? '');
     $years   = (int)($_POST['years_of_residency']      ?? 0);
     $indigent= (int)($_POST['is_indigent']             ?? 0);
@@ -164,8 +310,20 @@ elseif ($action === 'update') {
     if (!$rid || !$first || !$last) {
         echo json_encode(['success'=>false,'message'=>'Required fields missing.']); exit;
     }
-    if (!preg_match("/^[\p{L} .'-]+$/u", $first) || ($middle !== '' && !preg_match("/^[\p{L} .'-]+$/u", $middle)) || !preg_match("/^[\p{L} .'-]+$/u", $last)) {
+    if ($bdate === '') {
+        echo json_encode(['success'=>false,'message'=>'Birth date is required.']); exit;
+    }
+    if (!is_valid_resident_birth_date($bdate)) {
+        echo json_encode(['success'=>false,'message'=>'Invalid date format.']); exit;
+    }
+    if (!preg_match("/^[\p{L} .'-]+$/u", $first) || !preg_match("/^(N\/A|[\p{L} .'-]+)$/u", $middle)
+        || !preg_match("/^[\p{L} .'-]+$/u", $last)
+        || ($suffix !== '' && !preg_match("/^[\p{L}\p{N} .'-]+$/u", $suffix))) {
         echo json_encode(['success'=>false,'message'=>'Names may contain letters, spaces, apostrophes, periods, and hyphens only.']); exit;
+    }
+    if ($purok !== '' && !resident_category_exists($conn, 'tbl_puroks', $purok)
+        || !resident_category_exists($conn, 'tbl_sectors', $sector)) {
+        echo json_encode(['success'=>false,'message'=>'Select an available purok and sector.']); exit;
     }
     if (!preg_match('/^\d+$/', (string)($_POST['years_of_residency'] ?? '0')) || $years < 0 || $years > 200) {
         echo json_encode(['success'=>false,'message'=>'Years of residency must be a number from 0 to 200.']); exit;
@@ -200,16 +358,22 @@ elseif ($action === 'update') {
 
     $stmt = $conn->prepare(
         "UPDATE tbl_residents
-         SET first_name=?,middle_name=?,last_name=?,birth_date=?,sex=?,civil_status=?,
-             contact_number=?,email=?,address=?,purok=?,drawer_location=?,years_of_residency=?,is_indigent=?,
+         SET first_name=?,middle_name=?,last_name=?,suffix=?,birth_date=?,sex=?,civil_status=?,
+             contact_number=?,email=?,address=?,purok=?,sector=?,drawer_location=?,years_of_residency=?,is_indigent=?,
              photo_path=?,is_head_of_family=?,household_head_id=?
          WHERE resident_id=?"
     );
-    $ef=aes_encrypt($first); $em=aes_encrypt($middle); $el=aes_encrypt($last);
+    if (!$stmt) {
+        error_log('Resident update prepare failed: ' . $conn->error);
+        http_response_code(500);
+        echo json_encode(['success'=>false,'message'=>'Unable to update resident. Check the database schema.']);
+        exit;
+    }
+    $ef=aes_encrypt($first); $em=aes_encrypt($middle); $el=aes_encrypt($last); $es=aes_encrypt($suffix);
     $eb=aes_encrypt($bdate); $ec=aes_encrypt($contact);
-    // 17 parameters: 11 strings, 2 integers, 1 string, and 3 integers
-    $stmt->bind_param("sssssssssssiisiii",
-        $ef,$em,$el,$eb,$sex,$civil,$ec,$email,$address,$purok,$drawer,$photo_path,
+    // 19 parameters: 14 strings followed by 5 integers.
+    $stmt->bind_param(str_repeat('s', 14) . 'iiiii',
+        $ef,$em,$el,$es,$eb,$sex,$civil,$ec,$email,$address,$purok,$sector,$drawer,$photo_path,
         $years,$indigent,$is_head,$hh_id_val,$rid
     );
     if ($stmt->execute()) {
@@ -416,6 +580,7 @@ elseif ($action === 'get') {
     $r['first_name']     = aes_decrypt($r['first_name']);
     $r['middle_name']    = aes_decrypt($r['middle_name']);
     $r['last_name']      = aes_decrypt($r['last_name']);
+    $r['suffix']         = aes_decrypt($r['suffix'] ?? '');
     $r['birth_date']     = aes_decrypt($r['birth_date']);
     $r['contact_number'] = aes_decrypt($r['contact_number']);
     // photo_path is plain text — safe to return as-is
@@ -426,17 +591,19 @@ elseif ($action === 'get') {
 elseif ($action === 'get_heads') {
     // Returns all active heads of family for household dropdown
     $rows = $conn->query(
-        "SELECT resident_id, resident_code, first_name, last_name, purok
+        "SELECT resident_id, resident_code, first_name, last_name, suffix, purok
          FROM tbl_residents
          WHERE is_archived=0 AND is_head_of_family=1
          ORDER BY last_name"
     );
     $heads = [];
     while ($h = $rows->fetch_assoc()) {
+        $head_suffix = aes_decrypt($h['suffix'] ?? '');
         $heads[] = [
             'id'    => $h['resident_id'],
             'code'  => $h['resident_code'],
-            'name'  => aes_decrypt($h['last_name']).', '.aes_decrypt($h['first_name']),
+            'name'  => aes_decrypt($h['last_name']).', '.aes_decrypt($h['first_name'])
+                . ($head_suffix !== '' ? ' '.$head_suffix : ''),
             'purok' => $h['purok'],
         ];
     }

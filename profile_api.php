@@ -1,4 +1,5 @@
 <?php
+ini_set('display_errors', 0);
 require_once __DIR__ . '/config/security.php';
 secure_session_start();
 header('Content-Type: application/json');
@@ -37,7 +38,8 @@ if ($action === 'update_profile') {
         write_audit_log($uid, 'UPDATE_PROFILE', "user_id:$uid", "Name updated to: $full_name");
         echo json_encode(['success'=>true, 'full_name'=>$full_name]);
     } else {
-        echo json_encode(['success'=>false,'message'=>'Update failed: '.$stmt->error]);
+        error_log('Profile update failed for user ' . $uid . ': ' . $stmt->error);
+        echo json_encode(['success'=>false,'message'=>'Profile update failed.']);
     }
     $stmt->close();
 }
@@ -49,11 +51,21 @@ elseif ($action === 'change_password') {
     $confirm_pw  = $_POST['confirm_password']  ?? '';
 
     // Validate inputs
-    if (!$current_pw || !$new_pw || !$confirm_pw) {
+    if (!is_string($current_pw) || !is_string($new_pw) || !is_string($confirm_pw)
+        || $current_pw === '' || $new_pw === '' || $confirm_pw === '') {
         echo json_encode(['success'=>false,'message'=>'All fields are required.']); exit;
     }
-    if (strlen($new_pw) < 8) {
+    $password_length = preg_match_all('/./us', $new_pw, $password_characters);
+    if ($password_length === false || $password_length < 8) {
         echo json_encode(['success'=>false,'message'=>'New password must be at least 8 characters.']); exit;
+    }
+    if ($password_length > 72 || strlen($new_pw) > 72) {
+        echo json_encode(['success'=>false,'message'=>'New password must be no more than 72 characters and fit the password hashing limit.']); exit;
+    }
+    if (preg_match('/\p{Lu}/u', $new_pw) !== 1
+        || preg_match('/\p{N}/u', $new_pw) !== 1
+        || preg_match('/[\p{P}\p{S}]/u', $new_pw) !== 1) {
+        echo json_encode(['success'=>false,'message'=>'New password must include an uppercase letter, a number, and a special character.']); exit;
     }
     if ($new_pw !== $confirm_pw) {
         echo json_encode(['success'=>false,'message'=>'New passwords do not match.']); exit;
@@ -86,6 +98,7 @@ elseif ($action === 'change_password') {
         write_audit_log($uid, 'CHANGE_PASSWORD_SUCCESS', "user_id:$uid", 'Password changed by user');
         echo json_encode(['success'=>true]);
     } else {
+        error_log('Password update failed for user ' . $uid . ': ' . $stmt2->error);
         echo json_encode(['success'=>false,'message'=>'Failed to update password.']);
     }
     $stmt2->close();

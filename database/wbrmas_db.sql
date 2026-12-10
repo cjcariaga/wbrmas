@@ -44,12 +44,15 @@ CREATE TABLE IF NOT EXISTS tbl_residents (
     first_name VARCHAR(150) NOT NULL,
     middle_name VARCHAR(150),
     last_name VARCHAR(150) NOT NULL,
+    suffix VARCHAR(255) NULL,
     birth_date VARCHAR(255) NOT NULL,
     sex VARCHAR(50),
     civil_status VARCHAR(50),
     contact_number VARCHAR(50),
     email VARCHAR(150),
     address TEXT,
+    purok VARCHAR(80) NULL,
+    sector VARCHAR(80) NULL,
     drawer_location VARCHAR(100) NULL,
     years_of_residency INT DEFAULT 0,
     is_indigent BOOLEAN DEFAULT FALSE,
@@ -68,6 +71,25 @@ CREATE TABLE IF NOT EXISTS tbl_residents (
     FOREIGN KEY (household_head_id) REFERENCES tbl_residents(resident_id) ON DELETE SET NULL,
     FOREIGN KEY (archived_by) REFERENCES tbl_users(user_id) ON DELETE SET NULL
 );
+
+CREATE TABLE IF NOT EXISTS tbl_puroks (
+    purok_id INT AUTO_INCREMENT PRIMARY KEY,
+    name VARCHAR(80) NOT NULL UNIQUE,
+    created_by INT NULL,
+    created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    FOREIGN KEY (created_by) REFERENCES tbl_users(user_id) ON DELETE SET NULL
+);
+
+CREATE TABLE IF NOT EXISTS tbl_sectors (
+    sector_id INT AUTO_INCREMENT PRIMARY KEY,
+    name VARCHAR(80) NOT NULL UNIQUE,
+    created_by INT NULL,
+    created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    FOREIGN KEY (created_by) REFERENCES tbl_users(user_id) ON DELETE SET NULL
+);
+
+INSERT IGNORE INTO tbl_puroks (name)
+VALUES ('Purok 1'), ('Purok 2'), ('Purok 3'), ('Purok 4');
 
 -- External resident portal identities are separate from internal staff users.
 CREATE TABLE IF NOT EXISTS tbl_resident_portal_accounts (

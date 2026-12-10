@@ -1,5 +1,6 @@
 <?php
-require_once 'config/security.php';
+ini_set('display_errors', 0);
+require_once __DIR__ . '/config/security.php';
 secure_session_start();
 header('Content-Type: application/json');
 

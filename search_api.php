@@ -1,5 +1,6 @@
 <?php
-require_once 'config/security.php';
+ini_set('display_errors', 0);
+require_once __DIR__ . '/config/security.php';
 secure_session_start();
 header('Content-Type: application/json');
 
@@ -97,7 +98,7 @@ if ($doc_rows) {
 
 // ── Blotter / case reports
 $blot_rows = $conn->query(
-    "SELECT b.case_id, b.case_number, b.resolution_status, b.case_type,
+    "SELECT b.case_id, b.case_number, b.resolution_status, b.incident_type,
             b.respondent_name, r.first_name, r.last_name
      FROM tbl_blotter b
      JOIN tbl_residents r ON b.complainant_id = r.resident_id
@@ -108,7 +109,7 @@ if ($blot_rows) {
     while ($b = $blot_rows->fetch_assoc()) {
         $complainant = full_name(aes_decrypt($b['last_name']), aes_decrypt($b['first_name']));
         $blob = mb_strtolower(
-            $b['case_number'] . ' ' . ($b['case_type'] ?? '') . ' ' .
+            $b['case_number'] . ' ' . ($b['incident_type'] ?? '') . ' ' .
             ($b['respondent_name'] ?? '') . ' ' . $complainant
         );
         if (!name_matches($blob, $needle)) continue;
@@ -116,7 +117,7 @@ if ($blot_rows) {
         $results[] = [
             'type'    => 'blotter',
             'icon'    => 'fa-book-open',
-            'title'   => $b['case_number'] . ' · ' . ($b['case_type'] ?: 'Case'),
+            'title'   => $b['case_number'] . ' · ' . ($b['incident_type'] ?: 'Case'),
             'body'    => $complainant . ' · ' . $b['resolution_status'],
             'link'    => 'blotter/index.php?q=' . rawurlencode($b['case_number']),
             'badge'   => 'Case',

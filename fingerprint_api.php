@@ -24,8 +24,10 @@ if ($action !== 'get_identification_candidates' && !verify_csrf_token($_POST['cs
 
 $conn  = getDBConnection();
 $uid   = (int)($_SESSION['user_id'] ?? 0);
+$minimum_identification_score = 60;
 
 if ($action === 'start_biometric') {
+    $ip = $_SERVER['REMOTE_ADDR'] ?? '0.0.0.0';
     if (!check_rate_limit('staff_biometric_'.$ip)) {
         http_response_code(429);
         echo json_encode(['success'=>false,'message'=>'Too many fingerprint login attempts. Please wait and try again.']); exit;
@@ -72,7 +74,7 @@ if ($action === 'identify_verify') {
     $signature = strtolower(trim((string)($_POST['signature'] ?? '')));
     $expected = hash_hmac('sha256', $challenge.'|'.$target_uid.'|'.$score.'|identify', FINGERPRINT_BRIDGE_SECRET);
     $started = (int)($_SESSION['biometric_started'] ?? 0);
-    if (!$target_uid || !$score || time() - $started > 120
+    if (!$target_uid || $score < $minimum_identification_score || time() - $started > 120
         || !hash_equals((string)($_SESSION['biometric_challenge'] ?? ''), $challenge)
         || !hash_equals((string)($_SESSION['biometric_ticket'] ?? ''), $ticket)
         || !hash_equals($expected, $signature)) {
@@ -81,7 +83,7 @@ if ($action === 'identify_verify') {
         echo json_encode(['success'=>false,'message'=>'Fingerprint identification proof was rejected.']); exit;
     }
     $stmt = $conn->prepare(
-        "SELECT u.user_id,u.username,u.full_name FROM tbl_users u
+        "SELECT u.user_id,u.username,u.full_name,u.locked_until FROM tbl_users u
          JOIN tbl_fingerprint_templates f ON f.user_id=u.user_id
          WHERE u.user_id=? AND u.is_active=1 AND f.template_blob IS NOT NULL"
     );
@@ -92,6 +94,11 @@ if ($action === 'identify_verify') {
     if (!$user) {
         http_response_code(403);
         echo json_encode(['success'=>false,'message'=>'No active account is enrolled for this fingerprint.']); exit;
+    }
+    if (!empty($user['locked_until']) && strtotime($user['locked_until']) > time()) {
+        write_audit_log($user['user_id'], 'LOGIN_FAILED', $user['username'], 'Fingerprint login rejected for locked account');
+        http_response_code(403);
+        echo json_encode(['success'=>false,'message'=>'Invalid credentials.']); exit;
     }
     $_SESSION['pending_uid'] = (int)$user['user_id'];
     $_SESSION['pending_user'] = $user['full_name'];
@@ -133,78 +140,6 @@ if ($action === 'save_template') {
     if (!$ok) { echo json_encode(['success'=>false,'message'=>'Failed to save fingerprint template.']); exit; }
     write_audit_log($uid, 'FINGERPRINT_ENROLL', "user_id:$target_uid", "Device:$device_info");
     echo json_encode(['success'=>true,'message'=>'Fingerprint enrolled successfully.']); exit;
-}
-
-if ($action === 'get_pending_template') {
-    $pending_uid = (int)($_SESSION['pending_uid'] ?? 0);
-    if (!$pending_uid) { echo json_encode(['success'=>false,'message'=>'No pending login.']); exit; }
-    $stmt = $conn->prepare("SELECT template_blob, device_info FROM tbl_fingerprint_templates WHERE user_id=?");
-    $stmt->bind_param('i', $pending_uid); $stmt->execute();
-    $row = $stmt->get_result()->fetch_assoc(); $stmt->close();
-    $_SESSION['fingerprint_challenge'] = bin2hex(random_bytes(32));
-    if (!$row || !$row['template_blob']) {
-        echo json_encode(['success'=>true,'enrollment_required'=>true,'challenge'=>$_SESSION['fingerprint_challenge']]); exit;
-    }
-    echo json_encode([
-        'success'=>true,
-        'template'=>base64_encode($row['template_blob']),
-        'device_info'=>$row['device_info'],
-        'challenge'=>$_SESSION['fingerprint_challenge']
-    ]); exit;
-}
-
-if ($action === 'save_pending_template') {
-    $target_uid = (int)($_SESSION['pending_uid'] ?? 0);
-    $template_b64 = trim((string)($_POST['template'] ?? ''));
-    $template = base64_decode($template_b64, true);
-    if (!$target_uid || $template === false || strlen($template) < 100 || strlen($template) > 4096) {
-        echo json_encode(['success'=>false,'message'=>'Invalid fingerprint template.']); exit;
-    }
-    $check = $conn->prepare("SELECT user_id FROM tbl_users WHERE user_id=? AND is_active=1");
-    $check->bind_param('i', $target_uid); $check->execute();
-    if (!$check->get_result()->fetch_assoc()) {
-        $check->close(); echo json_encode(['success'=>false,'message'=>'Account not found or inactive.']); exit;
-    }
-    $check->close();
-    $hash = hash_hmac('sha256', $template, HMAC_SECRET_KEY, true);
-    $stmt = $conn->prepare(
-        "INSERT INTO tbl_fingerprint_templates (user_id, biometric_hash, template_blob, device_info)
-         VALUES (?,?,?,'ZKTeco ZK9500')
-         ON DUPLICATE KEY UPDATE biometric_hash=VALUES(biometric_hash), template_blob=VALUES(template_blob), device_info=VALUES(device_info), enrolled_at=NOW()"
-    );
-    $stmt->bind_param('iss', $target_uid, $hash, $template);
-    $ok = $stmt->execute(); $stmt->close();
-    if (!$ok) { echo json_encode(['success'=>false,'message'=>'Failed to save fingerprint template.']); exit; }
-    $_SESSION['fingerprint_verified'] = true;
-    unset($_SESSION['fingerprint_challenge']);
-    write_audit_log($target_uid, 'FINGERPRINT_ENROLL', "user_id:$target_uid", 'Device:ZKTeco ZK9500 | Bootstrap enrollment');
-    echo json_encode(['success'=>true]); exit;
-}
-
-if ($action === 'bridge_verify') {
-    $challenge = sanitize_input($_POST['challenge'] ?? '');
-    $score = (int)($_POST['score'] ?? 0);
-    $signature = strtolower(trim((string)($_POST['signature'] ?? '')));
-    $expected = hash_hmac('sha256', $challenge.'|'.$score, FINGERPRINT_BRIDGE_SECRET);
-    if (!$challenge || !hash_equals((string)($_SESSION['fingerprint_challenge'] ?? ''), $challenge) ||
-        !hash_equals($expected, $signature)) {
-        write_audit_log(
-            (int)($_SESSION['pending_uid'] ?? 0) ?: null,
-            'FINGERPRINT_VERIFY_FAILED',
-            'pending_login',
-            'Invalid or mismatched bridge verification proof'
-        );
-        echo json_encode(['success'=>false,'message'=>'Invalid fingerprint verification proof.']); exit;
-    }
-    $_SESSION['fingerprint_verified'] = true;
-    unset($_SESSION['fingerprint_challenge']);
-    write_audit_log(
-        (int)($_SESSION['pending_uid'] ?? 0) ?: null,
-        'FINGERPRINT_VERIFY_SUCCESS',
-        'pending_login',
-        'ZKTeco ZK9500 bridge proof accepted; score:'.$score
-    );
-    echo json_encode(['success'=>true]); exit;
 }
 
 if ($action === 'fingerprint_failure') {

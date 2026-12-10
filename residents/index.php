@@ -11,9 +11,30 @@ require_once '../includes/resident_age.php';
 
 $conn    = getDBConnection();
 $csrf    = generate_csrf_token();
+$purok_names = [];
+$sector_names = [];
+foreach (['tbl_puroks' => 'purok_names', 'tbl_sectors' => 'sector_names'] as $table => $target) {
+    $category_result = $conn->query("SELECT name FROM $table ORDER BY name");
+    if (!$category_result) {
+        error_log('Resident category lookup failed: ' . $conn->error);
+        http_response_code(500);
+        exit('Unable to load resident categories. Run database/add_resident_categories.sql.');
+    }
+    while ($category = $category_result->fetch_assoc()) {
+        if ($target === 'purok_names') $purok_names[] = $category['name'];
+        else $sector_names[] = $category['name'];
+    }
+}
 $search  = sanitize_input($_GET['q']          ?? '');
 $drawer_search = sanitize_input($_GET['drawer'] ?? '');
-$view    = sanitize_input($_GET['view']       ?? 'purok'); // purok | age
+$view    = sanitize_input($_GET['view']       ?? 'purok'); // purok | age | sector
+if (!in_array($view, ['purok', 'age', 'sector'], true)) $view = 'purok';
+$age_filter = sanitize_input($_GET['age_group'] ?? '');
+$sector_filter = sanitize_input($_GET['sector'] ?? '');
+$is_unassigned_sector = $sector_filter === 'Unassigned';
+$allowed_age_groups = ['Infant','Children','Youth','Young Adult','Adult','Senior Citizen','Unknown'];
+if (!in_array($age_filter, $allowed_age_groups, true)) $age_filter = '';
+if (!$is_unassigned_sector && !in_array($sector_filter, $sector_names, true)) $sector_filter = '';
 $status_filter = sanitize_input($_GET['rs']  ?? '');      // record_status filter
 $per_page= in_array((int)($_GET['pp'] ?? 25), [10,25,50,100])
              ? (int)($_GET['pp'] ?? 25) : 25;
@@ -21,6 +42,9 @@ $per_page= in_array((int)($_GET['pp'] ?? 25), [10,25,50,100])
 // Validate status filter
 $allowed_rs = ['Active','Pending Verification',''];
 if (!in_array($status_filter, $allowed_rs)) $status_filter = '';
+$group_query = $view === 'age' && $age_filter
+    ? '&age_group=' . urlencode($age_filter)
+    : ($view === 'sector' && $sector_filter ? '&sector=' . urlencode($sector_filter) : '');
 
 // ── Count (search-aware + status filter) ─────────────────────────────────────
 $search_sql = $search
@@ -48,8 +72,8 @@ foreach (['Active','Pending Verification'] as $rs) {
 // ── Fetch ALL matching rows ───────────────────────────────────────────────────
 $stmt = $conn->prepare(
     "SELECT resident_id, resident_code, first_name, middle_name, last_name,
-            birth_date, sex, civil_status, contact_number, is_indigent,
-                 purok, drawer_location, photo_path, record_status, created_at
+            birth_date, sex, civil_status, contact_number, is_indigent, suffix,
+                 purok, sector, drawer_location, photo_path, record_status, created_at
                FROM tbl_residents WHERE is_archived=0 $search_sql $drawer_sql $status_sql
      ORDER BY FIELD(purok,'Purok 1','Purok 2','Purok 3','Purok 4'), last_name"
 );
@@ -58,22 +82,34 @@ $residents_res = $stmt->get_result();
 $stmt->close();
 
 // Group residents
-$puroks     = ['Purok 1'=>[],'Purok 2'=>[],'Purok 3'=>[],'Purok 4'=>[],'Unassigned'=>[]];
+$puroks     = array_fill_keys($purok_names, []);
+$puroks['Unassigned'] = [];
+$sectors    = array_fill_keys($sector_names, []);
+$sectors['Unassigned'] = [];
 $age_groups = ['Infant'=>[],'Children'=>[],'Youth'=>[],'Young Adult'=>[],'Adult'=>[],'Senior Citizen'=>[],'Unknown'=>[]];
 
 while ($r = $residents_res->fetch_assoc()) {
     $r['first_name']     = aes_decrypt($r['first_name']);
     $r['middle_name']    = aes_decrypt($r['middle_name']);
+    $r['middle_name']    = trim($r['middle_name']) !== '' ? $r['middle_name'] : 'N/A';
     $r['last_name']      = aes_decrypt($r['last_name']);
     $r['birth_date']     = aes_decrypt($r['birth_date']);
     $r['contact_number'] = aes_decrypt($r['contact_number']);
     $r['age']            = resident_age_from_birth_date($r['birth_date']);
     $r['age_group']      = resident_age_group_from_age($r['age']);
+    $r['suffix']         = aes_decrypt($r['suffix'] ?? '');
     $pk = (isset($puroks[$r['purok']]) && $r['purok']) ? $r['purok'] : 'Unassigned';
     $puroks[$pk][] = $r;
+    $sector_key = (isset($sectors[$r['sector']]) && $r['sector']) ? $r['sector'] : 'Unassigned';
+    $sectors[$sector_key][] = $r;
 
     $ag = isset($age_groups[$r['age_group']]) ? $r['age_group'] : 'Unknown';
     $age_groups[$ag][] = $r;
+}
+if ($view === 'age' && $age_filter) {
+    $total_rows = count($age_groups[$age_filter]);
+} elseif ($view === 'sector' && $sector_filter) {
+    $total_rows = count($sectors[$sector_filter]);
 }
 
 // ── Color maps ────────────────────────────────────────────────────────────────
@@ -83,6 +119,14 @@ $purok_colors = [
     'Purok 3'    => ['bg'=>'#fef9e7','border'=>'#f39c12','icon'=>'#d68910'],
     'Purok 4'    => ['bg'=>'#fdedec','border'=>'#e74c3c','icon'=>'#e74c3c'],
     'Unassigned' => ['bg'=>'#f8f9fa','border'=>'#aaa',   'icon'=>'#aaa'],
+];
+$category_palette = [
+    ['bg'=>'#e8f4fd','border'=>'#2980b9','icon'=>'#2980b9'],
+    ['bg'=>'#eafaf1','border'=>'#27ae60','icon'=>'#27ae60'],
+    ['bg'=>'#fef9e7','border'=>'#f39c12','icon'=>'#d68910'],
+    ['bg'=>'#fdedec','border'=>'#e74c3c','icon'=>'#e74c3c'],
+    ['bg'=>'#f3e5f5','border'=>'#8e44ad','icon'=>'#6c3483'],
+    ['bg'=>'#e0f2f1','border'=>'#16a085','icon'=>'#117864'],
 ];
 $age_colors = [
     'Infant'        => ['bg'=>'#fde8ef','border'=>'#e91e63','icon'=>'#c0134f','fa'=>'fa-baby',          'range'=>'0–1 yrs'],
@@ -117,7 +161,7 @@ function renderRows($residents, $offset = 0) {
         $viewData = json_encode([
             'id'        => $r['resident_id'],
             'code'      => $r['resident_code'],
-            'name'      => "$lname, $fname" . ($mname ? " $mname" : ''),
+            'name'      => "$lname, $fname" . ($mname ? " $mname" : '') . (!empty($r['suffix']) ? ' '.$r['suffix'] : ''),
             'bdate'     => $bdate,
             'age'       => $age,
             'sex'       => $r['sex'],
@@ -173,10 +217,11 @@ function renderRows($residents, $offset = 0) {
             <td style="display:flex;align-items:center;gap:8px;padding:10px 16px;">'
                 .$thumb.'</td>
             <td><code style="font-size:.78rem;">'.sanitize_output($r['resident_code']).'</code></td>
-            <td><strong>'.sanitize_output("$lname, $fname".($mname?" $mname":'')).'</strong></td>
+            <td><strong>'.sanitize_output("$lname, $fname".($mname?" $mname":'').(!empty($r['suffix'])?' '.$r['suffix']:'')).'</strong></td>
             <td>'.($age !== null ? $age.' yrs' : '—').'</td>
             <td>'.sanitize_output($r['sex'] ?? '-').'</td>
             <td>'.sanitize_output($r['civil_status'] ?? '-').'</td>
+            <td>'.sanitize_output($r['sector'] ?: '—').'</td>
             <td>'.sanitize_output($r['drawer_location'] ?: '—').'</td>
             <td>'.$rsBadge.'</td>
             <td>'.($r['is_indigent']
@@ -205,7 +250,7 @@ function renderRows($residents, $offset = 0) {
 }
 
 // ── Render one folder (with per-folder pagination) ────────────────────────────
-function renderFolder($folder_id, $label, $all_residents, $color, $is_special, $per_page) {
+function renderFolder($folder_id, $label, $all_residents, $color, $is_special, $per_page, $start_open = false) {
     $count      = count($all_residents);
     $page_param = 'p_' . $folder_id;
     $cur_page   = max(1, (int)($_GET[$page_param] ?? 1));
@@ -223,9 +268,9 @@ function renderFolder($folder_id, $label, $all_residents, $color, $is_special, $
 ?>
 <div class="purok-folder card mb-3" data-folder="<?= $folder_id ?>">
   <div style="background:<?= $color['bg'] ?>;border-left:4px solid <?= $color['border'] ?>;
-              cursor:pointer;padding:14px 20px;display:flex;align-items:center;gap:14px;user-select:none;"
-       onclick="toggleFolder('<?= $folder_id ?>')">
-    <i class="fas <?= isset($color['fa']) ? $color['fa'] : 'fa-folder' ?> folder-icon-<?= $folder_id ?>"
+              <?= $start_open ? '' : 'cursor:pointer;' ?>padding:14px 20px;display:flex;align-items:center;gap:14px;user-select:none;"
+       <?php if (!$start_open): ?>onclick="toggleFolder('<?= $folder_id ?>')"<?php endif; ?>>
+    <i class="fas <?= isset($color['fa']) ? $color['fa'] : ($start_open ? 'fa-folder-open' : 'fa-folder') ?> folder-icon-<?= $folder_id ?>"
        style="font-size:1.4rem;color:<?= $color['icon'] ?>;transition:all .2s;"></i>
     <div style="flex:1;">
       <span style="font-weight:700;font-size:1rem;color:<?= $color['icon'] ?>;"><?= htmlspecialchars($label) ?></span>
@@ -238,10 +283,12 @@ function renderFolder($folder_id, $label, $all_residents, $color, $is_special, $
     <span style="background:<?= $color['border'] ?>;color:#fff;font-size:.75rem;font-weight:700;padding:3px 12px;border-radius:20px;">
       <?= $count ?> resident<?= $count !== 1 ? 's' : '' ?>
     </span>
-    <i class="fas fa-chevron-down folder-chevron-<?= $folder_id ?>" style="color:<?= $color['icon'] ?>;transition:transform .25s;"></i>
+    <?php if (!$start_open): ?>
+    <i class="fas fa-chevron-down folder-chevron-<?= $folder_id ?>" style="color:<?= $color['icon'] ?>;transition:transform .25s;transform:rotate(-90deg);"></i>
+    <?php endif; ?>
   </div>
 
-  <div class="folder-body-<?= $folder_id ?>">
+  <div class="folder-body-<?= $folder_id ?>" style="<?= $start_open ? '' : 'display:none;' ?>">
     <?php if ($count === 0): ?>
       <div class="empty-state" style="padding:32px;">
         <svg width="52" height="52" viewBox="0 0 80 80" fill="none">
@@ -256,7 +303,7 @@ function renderFolder($folder_id, $label, $all_residents, $color, $is_special, $
       <table>
         <thead><tr>
           <th>#</th><th style="width:52px;">Photo</th><th>Code</th><th>Full Name</th>
-          <th>Age</th><th>Sex</th><th>Civil Status</th><th>Drawer Location</th>
+          <th>Age</th><th>Sex</th><th>Civil Status</th><th>Sector</th><th>Drawer Location</th>
           <th>Status</th><th>Indigent</th><th>Registered</th><th>Actions</th>
         </tr></thead>
         <tbody><?= renderRows($page_res, $offset) ?></tbody>
@@ -309,6 +356,11 @@ function renderFolder($folder_id, $label, $all_residents, $color, $is_special, $
   <button class="btn btn-primary" onclick="openModal('modalAddResident')">
     <i class="fas fa-plus"></i> Add Resident
   </button>
+  <?php if (is_admin()): ?>
+  <a class="btn btn-secondary" href="admin/resident_categories.php">
+    <i class="fas fa-sliders"></i> Manage Puroks &amp; Sectors
+  </a>
+  <?php endif; ?>
 </div>
 
 <!-- ── VIEW TOGGLE + STATUS FILTER ───────────────────────────────────────────────────────── -->
@@ -332,6 +384,13 @@ function renderFolder($folder_id, $label, $all_residents, $color, $is_special, $
               color:<?= $view==='age'?'#fff':'var(--text-muted)' ?>;">
       <i class="fas fa-layer-group"></i> By Age Group
     </a>
+    <a href="?view=sector&q=<?= urlencode($search) ?>&pp=<?= $per_page ?>&rs=<?= urlencode($status_filter) ?>&drawer=<?= urlencode($drawer_search) ?>"
+       style="padding:5px 14px;border-radius:6px;font-size:.78rem;font-weight:600;text-decoration:none;
+              border:1.5px solid <?= $view==='sector'?'var(--primary)':'var(--border)' ?>;
+              background:<?= $view==='sector'?'var(--primary)':'transparent' ?>;
+              color:<?= $view==='sector'?'#fff':'var(--text-muted)' ?>;">
+      <i class="fas fa-people-roof"></i> By Sector
+    </a>
   </div>
 
   <div style="width:1px;height:24px;background:var(--border);margin:0 4px;"></div>
@@ -339,7 +398,7 @@ function renderFolder($folder_id, $label, $all_residents, $color, $is_special, $
   <!-- Status Filter -->
   <div style="display:flex;gap:6px;align-items:center;">
     <span style="font-size:.72rem;color:var(--text-muted);font-weight:600;margin-right:2px;">STATUS:</span>
-    <a href="?view=<?= $view ?>&q=<?= urlencode($search) ?>&pp=<?= $per_page ?>&drawer=<?= urlencode($drawer_search) ?>"
+    <a href="?view=<?= $view ?>&q=<?= urlencode($search) ?>&pp=<?= $per_page ?>&drawer=<?= urlencode($drawer_search) ?><?= $group_query ?>"
        style="padding:5px 14px;border-radius:6px;font-size:.78rem;font-weight:600;text-decoration:none;
               border:1.5px solid <?= $status_filter===''?'#1a3a5c':'var(--border)' ?>;
               background:<?= $status_filter===''?'#1a3a5c':'transparent' ?>;
@@ -350,7 +409,7 @@ function renderFolder($folder_id, $label, $all_residents, $color, $is_special, $
         <?= number_format($total_rows) ?>
       </span>
     </a>
-    <a href="?view=<?= $view ?>&q=<?= urlencode($search) ?>&pp=<?= $per_page ?>&rs=Active&drawer=<?= urlencode($drawer_search) ?>"
+    <a href="?view=<?= $view ?>&q=<?= urlencode($search) ?>&pp=<?= $per_page ?>&rs=Active&drawer=<?= urlencode($drawer_search) ?><?= $group_query ?>"
        style="padding:5px 14px;border-radius:6px;font-size:.78rem;font-weight:600;text-decoration:none;
               border:1.5px solid <?= $status_filter==='Active'?'#1e8449':'#a9dfbf' ?>;
               background:<?= $status_filter==='Active'?'#1e8449':'transparent' ?>;
@@ -362,7 +421,7 @@ function renderFolder($folder_id, $label, $all_residents, $color, $is_special, $
         <?= number_format($status_counts['Active'] ?? 0) ?>
       </span>
     </a>
-    <a href="?view=<?= $view ?>&q=<?= urlencode($search) ?>&pp=<?= $per_page ?>&rs=Pending+Verification&drawer=<?= urlencode($drawer_search) ?>"
+    <a href="?view=<?= $view ?>&q=<?= urlencode($search) ?>&pp=<?= $per_page ?>&rs=Pending+Verification&drawer=<?= urlencode($drawer_search) ?><?= $group_query ?>"
        style="padding:5px 14px;border-radius:6px;font-size:.78rem;font-weight:600;text-decoration:none;
               border:1.5px solid <?= $status_filter==='Pending Verification'?'#b7770d':'#fad7a0' ?>;
               background:<?= $status_filter==='Pending Verification'?'#b7770d':'transparent' ?>;
@@ -391,6 +450,8 @@ function renderFolder($folder_id, $label, $all_residents, $color, $is_special, $
       <input type="hidden" name="q"    value="<?= sanitize_output($search) ?>">
       <input type="hidden" name="rs"   value="<?= sanitize_output($status_filter) ?>">
       <input type="hidden" name="drawer" value="<?= sanitize_output($drawer_search) ?>">
+      <?php if ($age_filter): ?><input type="hidden" name="age_group" value="<?= sanitize_output($age_filter) ?>"><?php endif; ?>
+      <?php if ($sector_filter): ?><input type="hidden" name="sector" value="<?= sanitize_output($sector_filter) ?>"><?php endif; ?>
       <select name="pp" class="form-control"
               style="width:72px;padding:4px 8px;font-size:.78rem;border-radius:6px;"
               onchange="this.form.submit()">
@@ -406,6 +467,8 @@ function renderFolder($folder_id, $label, $all_residents, $color, $is_special, $
     <input type="hidden" name="view" value="<?= sanitize_output($view) ?>">
     <input type="hidden" name="q"    value="<?= sanitize_output($search) ?>">
     <input type="hidden" name="drawer" value="<?= sanitize_output($drawer_search) ?>">
+    <?php if ($age_filter): ?><input type="hidden" name="age_group" value="<?= sanitize_output($age_filter) ?>"><?php endif; ?>
+    <?php if ($sector_filter): ?><input type="hidden" name="sector" value="<?= sanitize_output($sector_filter) ?>"><?php endif; ?>
     <label style="font-size:.8rem;color:var(--text-muted);">Per folder page:</label>
     <select name="pp" class="form-control" style="width:80px;padding:6px 10px;font-size:.82rem;"
             onchange="this.form.submit()">
@@ -416,17 +479,16 @@ function renderFolder($folder_id, $label, $all_residents, $color, $is_special, $
   </form>
 </div>
 
-<?php if ($view === 'age'): ?>
+<?php if ($view === 'age' && !$age_filter): ?>
 <!-- ── AGE GROUP SUMMARY BOXES ───────────────────────────────────────────── -->
 <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(140px,1fr));gap:12px;margin-bottom:20px;">
   <?php foreach ($age_groups as $ag_name => $ag_residents):
     if ($ag_name === 'Unknown' && count($ag_residents) === 0) continue;
     $ac    = $age_colors[$ag_name];
-    $ag_id = 'agfolder_' . preg_replace('/[\s]+/', '_', strtolower($ag_name));
     $cnt   = count($ag_residents);
   ?>
-  <div onclick="scrollToFolder('<?= $ag_id ?>')"
-       style="background:<?= $ac['bg'] ?>;border:2px solid <?= $ac['border'] ?>;border-radius:12px;
+  <a href="?view=age&amp;age_group=<?= urlencode($ag_name) ?>&amp;q=<?= urlencode($search) ?>&amp;pp=<?= $per_page ?>&amp;rs=<?= urlencode($status_filter) ?>&amp;drawer=<?= urlencode($drawer_search) ?>"
+       style="display:block;text-decoration:none;background:<?= $ac['bg'] ?>;border:2px solid <?= $ac['border'] ?>;border-radius:12px;
               padding:16px 12px;text-align:center;cursor:pointer;transition:all .2s;user-select:none;
               box-shadow:0 2px 8px rgba(0,0,0,.06);"
        onmouseover="this.style.transform='translateY(-3px)';this.style.boxShadow='0 8px 20px rgba(0,0,0,.13)';"
@@ -435,8 +497,38 @@ function renderFolder($folder_id, $label, $all_residents, $color, $is_special, $
     <div style="font-weight:800;font-size:.82rem;color:<?= $ac['icon'] ?>;margin-bottom:2px;"><?= $ag_name ?></div>
     <div style="font-size:2rem;font-weight:900;color:<?= $ac['icon'] ?>;line-height:1.1;"><?= $cnt ?></div>
     <div style="font-size:.66rem;color:<?= $ac['icon'] ?>;opacity:.75;margin-top:3px;"><?= $ac['range'] ?></div>
-  </div>
+  </a>
   <?php endforeach; ?>
+</div>
+<?php endif; ?>
+
+<?php if ($view === 'sector' && !$sector_filter): ?>
+<div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(170px,1fr));gap:12px;margin-bottom:20px;">
+  <?php foreach ($sectors as $sector_name => $sector_residents):
+    if ($sector_name === 'Unassigned' && !$sector_residents) continue;
+    $sector_color = $sector_name === 'Unassigned'
+        ? ['bg'=>'#f8f9fa','border'=>'#aaa','icon'=>'#666']
+        : $category_palette[array_search($sector_name, $sector_names, true) % count($category_palette)];
+  ?>
+  <a href="?view=sector&amp;sector=<?= urlencode($sector_name) ?>&amp;q=<?= urlencode($search) ?>&amp;pp=<?= $per_page ?>&amp;rs=<?= urlencode($status_filter) ?>&amp;drawer=<?= urlencode($drawer_search) ?>"
+     style="display:flex;align-items:center;gap:12px;text-decoration:none;background:<?= $sector_color['bg'] ?>;border:2px solid <?= $sector_color['border'] ?>;border-radius:12px;padding:14px;box-shadow:0 2px 8px rgba(0,0,0,.06);">
+    <i class="fas fa-people-group" style="font-size:1.4rem;color:<?= $sector_color['icon'] ?>;"></i>
+    <span style="flex:1;font-weight:700;color:<?= $sector_color['icon'] ?>;"><?= sanitize_output($sector_name) ?></span>
+    <strong style="font-size:1.3rem;color:<?= $sector_color['icon'] ?>;"><?= count($sector_residents) ?></strong>
+  </a>
+  <?php endforeach; ?>
+</div>
+<?php endif; ?>
+
+<?php if ($view === 'age' && $age_filter): ?>
+<div class="d-flex justify-between align-center mb-3">
+  <h3 style="margin:0;">Residents: <?= sanitize_output($age_filter) ?></h3>
+  <a class="btn btn-secondary btn-sm" href="?view=age"><i class="fas fa-arrow-left"></i> All Age Groups</a>
+</div>
+<?php elseif ($view === 'sector' && $sector_filter): ?>
+<div class="d-flex justify-between align-center mb-3">
+  <h3 style="margin:0;">Residents: <?= sanitize_output($sector_filter) ?></h3>
+  <a class="btn btn-secondary btn-sm" href="?view=sector"><i class="fas fa-arrow-left"></i> All Sectors</a>
 </div>
 <?php endif; ?>
 
@@ -454,6 +546,8 @@ function renderFolder($folder_id, $label, $all_residents, $color, $is_special, $
     <input type="hidden" name="q" value="<?= sanitize_output($search) ?>">
     <input type="hidden" name="rs" value="<?= sanitize_output($status_filter) ?>">
     <input type="hidden" name="drawer" value="<?= sanitize_output($drawer_search) ?>">
+    <?php if ($age_filter): ?><input type="hidden" name="age_group" value="<?= sanitize_output($age_filter) ?>"><?php endif; ?>
+    <?php if ($sector_filter): ?><input type="hidden" name="sector" value="<?= sanitize_output($sector_filter) ?>"><?php endif; ?>
     <input type="hidden" name="pp" value="<?= $per_page ?>">
     <input type="text" name="drawer" class="form-control" value="<?= sanitize_output($drawer_search) ?>"
            maxlength="100" placeholder="Filter by drawer location..." aria-label="Filter residents by drawer location">
@@ -464,12 +558,14 @@ function renderFolder($folder_id, $label, $all_residents, $color, $is_special, $
     <i class="fas fa-xmark"></i> Clear
   </a>
   <?php endif; ?>
+  <?php if (!$age_filter && !$sector_filter): ?>
   <button class="btn btn-secondary btn-sm" onclick="toggleAllFolders(true)">
     <i class="fas fa-folder-open"></i> Expand All
   </button>
   <button class="btn btn-secondary btn-sm" onclick="toggleAllFolders(false)">
     <i class="fas fa-folder"></i> Collapse All
   </button>
+  <?php endif; ?>
 </div>
 
 <!-- ── FOLDERS ───────────────────────────────────────────────────────────── -->
@@ -477,15 +573,27 @@ function renderFolder($folder_id, $label, $all_residents, $color, $is_special, $
 if ($view === 'purok') {
     foreach ($puroks as $purok_name => $residents) {
         $fid = 'folder_' . preg_replace('/\s+/', '_', strtolower($purok_name));
-        echo renderFolder($fid, $purok_name, $residents, $purok_colors[$purok_name],
+        $color_index = array_search($purok_name, $purok_names, true);
+        $color = $purok_name === 'Unassigned'
+            ? $purok_colors['Unassigned']
+            : ($purok_colors[$purok_name] ?? $category_palette[$color_index % count($category_palette)]);
+        echo renderFolder($fid, $purok_name, $residents, $color,
                           $purok_name === 'Unassigned', $per_page);
     }
-} else {
+} elseif ($view === 'age' && $age_filter) {
+    $fid = 'agfolder_' . preg_replace('/[\s]+/', '_', strtolower($age_filter));
+    echo renderFolder($fid, $age_filter, $age_groups[$age_filter], $age_colors[$age_filter], false, $per_page, true);
+} elseif ($view === 'age') {
     foreach ($age_groups as $ag_name => $residents) {
         if ($ag_name === 'Unknown' && count($residents) === 0) continue;
         $fid = 'agfolder_' . preg_replace('/[\s]+/', '_', strtolower($ag_name));
         echo renderFolder($fid, $ag_name, $residents, $age_colors[$ag_name], false, $per_page);
     }
+} elseif ($view === 'sector' && $sector_filter) {
+    $sector_index = array_search($sector_filter, $sector_names, true);
+    $sector_color = $category_palette[$sector_index % count($category_palette)];
+    $fid = 'sectorfolder_' . preg_replace('/[^a-z0-9]+/', '_', strtolower($sector_filter));
+    echo renderFolder($fid, $sector_filter, $sectors[$sector_filter], $sector_color, false, $per_page, true);
 }
 ?>
 
@@ -529,9 +637,10 @@ if ($view === 'purok') {
                    pattern="[A-Za-zÀ-ÿ .'-]+" title="Letters, spaces, apostrophes, periods, and hyphens only">
           </div>
           <div class="form-group">
-            <label>Middle Name</label>
-                 <input type="text" name="middle_name" class="form-control name-input" maxlength="100"
-                   pattern="[A-Za-zÀ-ÿ .'-]+" title="Letters, spaces, apostrophes, periods, and hyphens only">
+            <label>Middle Name <span class="req">*</span></label>
+                 <input type="text" name="middle_name" id="addMiddleName" class="form-control name-input" required maxlength="100"
+                   pattern="N/A|[A-Za-zÀ-ÿ .'-]+" placeholder="Enter middle name; blank becomes N/A"
+                   title="Enter a middle name or N/A if none">
           </div>
           <div class="form-group">
             <label>Last Name <span class="req">*</span></label>
@@ -539,8 +648,18 @@ if ($view === 'purok') {
                    pattern="[A-Za-zÀ-ÿ .'-]+" title="Letters, spaces, apostrophes, periods, and hyphens only">
           </div>
           <div class="form-group">
+            <label>Suffix</label>
+            <input type="text" name="suffix" class="form-control" maxlength="30" placeholder="Jr., Sr., III">
+          </div>
+          <div class="form-group">
             <label>Date of Birth <span class="req">*</span></label>
-            <input type="date" name="birth_date" class="form-control" required>
+            <input type="date" name="birth_date" id="addBirthDate" class="form-control"
+                   max="<?= date('Y-m-d') ?>" required>
+          </div>
+          <div class="form-group">
+            <label>Age</label>
+            <input type="number" id="addResidentAge" class="form-control" readonly aria-describedby="addAgeHelp">
+            <small id="addAgeHelp" style="color:var(--text-muted);">Calculated automatically from date of birth.</small>
           </div>
           <div class="form-group">
             <label>Sex <span class="req">*</span></label>
@@ -574,8 +693,18 @@ if ($view === 'purok') {
             <label>Purok <span class="req">*</span></label>
             <select name="purok" class="form-control" required>
               <option value="">-- Select Purok --</option>
-              <option>Purok 1</option><option>Purok 2</option>
-              <option>Purok 3</option><option>Purok 4</option>
+              <?php foreach ($purok_names as $purok_name): ?>
+              <option value="<?= sanitize_output($purok_name) ?>"><?= sanitize_output($purok_name) ?></option>
+              <?php endforeach; ?>
+            </select>
+          </div>
+          <div class="form-group">
+            <label>Sector</label>
+            <select name="sector" class="form-control">
+              <option value="">-- Select Sector --</option>
+              <?php foreach ($sector_names as $sector_name): ?>
+              <option value="<?= sanitize_output($sector_name) ?>"><?= sanitize_output($sector_name) ?></option>
+              <?php endforeach; ?>
             </select>
           </div>
           <div class="form-group">
@@ -700,6 +829,23 @@ if ($view === 'purok') {
 <script>
 const CSRF = '<?= $csrf ?>';
 
+const addMiddleName = document.getElementById('addMiddleName');
+addMiddleName.addEventListener('blur', function () {
+  if (!this.value.trim()) this.value = 'N/A';
+});
+const addBirthDate = document.getElementById('addBirthDate');
+const addAge = document.getElementById('addResidentAge');
+function updateAddResidentAge() {
+  if (!addBirthDate.value) { addAge.value = ''; return; }
+  const birth = new Date(addBirthDate.value + 'T00:00:00');
+  const today = new Date();
+  let age = today.getFullYear() - birth.getFullYear();
+  if (today.getMonth() < birth.getMonth()
+      || (today.getMonth() === birth.getMonth() && today.getDate() < birth.getDate())) age--;
+  addAge.value = age >= 0 ? age : '';
+}
+addBirthDate.addEventListener('change', updateAddResidentAge);
+
 document.querySelectorAll('#addResidentForm .name-input').forEach(function (input) {
   input.addEventListener('input', function () { this.value = this.value.replace(/[\d]/g, ''); });
 });
@@ -728,14 +874,14 @@ function previewAddPhoto(input) {
 // ── Add Resident (FormData for file upload) ───────────────────────────────────
 async function submitAddResident() {
   const form = document.getElementById('addResidentForm');
+  const middleName = form.querySelector('[name=middle_name]');
+  if (!middleName.value.trim()) middleName.value = 'N/A';
+  if (!form.reportValidity()) return;
   const fd   = new FormData(form);
   fd.set('is_indigent',       form.querySelector('[name=is_indigent]')?.checked       ? '1' : '0');
   fd.set('is_head_of_family', form.querySelector('[name=is_head_of_family]')?.checked ? '1' : '0');
   const hhSel = form.querySelector('[name=household_head_id]');
   fd.set('household_head_id', hhSel ? (hhSel.value || '0') : '0');
-  if (!fd.get('first_name') || !fd.get('last_name') || !fd.get('birth_date')) {
-    showToast('error','First name, last name, and birth date are required.'); return;
-  }
   try {
     const resp = await fetch('residents/api.php?action=add', { method:'POST', body:fd });
     const text = await resp.text();

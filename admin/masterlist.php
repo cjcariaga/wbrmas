@@ -40,7 +40,7 @@ if ($f_drawer) $where .= " AND drawer_location LIKE '%".$conn->real_escape_strin
 
 // ── Fetch all residents ───────────────────────────────────────────────────────
 $result = $conn->query(
-    "SELECT resident_id, resident_code, first_name, middle_name, last_name,
+    "SELECT resident_id, resident_code, first_name, middle_name, last_name, suffix,
             birth_date, sex, civil_status, contact_number, email, address,
             purok, drawer_location, is_indigent, record_status, years_of_residency, created_at
      FROM tbl_residents $where
@@ -52,7 +52,9 @@ $residents = [];
 while ($r = $result->fetch_assoc()) {
     $r['first_name']     = aes_decrypt($r['first_name']);
     $r['middle_name']    = aes_decrypt($r['middle_name']);
+    $r['middle_name']    = trim($r['middle_name']) !== '' ? $r['middle_name'] : 'N/A';
     $r['last_name']      = aes_decrypt($r['last_name']);
+    $r['suffix']         = aes_decrypt($r['suffix'] ?? '');
     $r['birth_date']     = aes_decrypt($r['birth_date']);
     $r['contact_number'] = aes_decrypt($r['contact_number']);
     $r['age'] = resident_age_from_birth_date($r['birth_date']);
@@ -77,7 +79,7 @@ if ($export === 'csv') {
     fputs($out, "\xEF\xBB\xBF");
     fputcsv($out, [
         '#','Resident Code','Last Name','First Name','Middle Name',
-        'Birth Date','Age','Age Group','Sex','Civil Status',
+        'Suffix','Birth Date','Age','Age Group','Sex','Civil Status',
         'Purok','Drawer Location','Contact Number','Email','Address',
         'Years of Residency','Indigent','Record Status','Registered Date'
     ]);
@@ -88,6 +90,7 @@ if ($export === 'csv') {
             $r['last_name'],
             $r['first_name'],
             $r['middle_name'],
+            $r['suffix'],
             $r['birth_date'],
             $r['age'] ?? '',
             $r['age_group'],
@@ -247,7 +250,7 @@ require_once '../includes/header.php';
           <tr>
             <td><?= $i + 1 ?></td>
             <td><code style="font-size:.75rem;"><?= sanitize_output($r['resident_code']) ?></code></td>
-            <td><strong><?= sanitize_output($r['last_name'].', '.$r['first_name'].($r['middle_name']?' '.$r['middle_name']:'')) ?></strong></td>
+            <td><strong><?= sanitize_output($r['last_name'].', '.$r['first_name'].($r['middle_name']?' '.$r['middle_name']:'').(!empty($r['suffix'])?' '.$r['suffix']:'')) ?></strong></td>
             <td><?= sanitize_output($r['birth_date'] ? date('M d, Y', strtotime($r['birth_date'])) : '—') ?></td>
             <td><?= $r['age'] !== null ? $r['age'].' yrs' : '—' ?></td>
             <td><?= sanitize_output($r['age_group']) ?></td>

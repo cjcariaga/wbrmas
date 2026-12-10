@@ -2,7 +2,8 @@
 $page_title = 'Edit Resident';
 $active_page = 'residents';
 $breadcrumb = ['Residents', 'Edit'];
-require_once '../includes/auth_check.php';
+require_once __DIR__ . '/../includes/auth_check.php';
+require_once __DIR__ . '/../includes/resident_age.php';
 
 $rid = (int)($_GET['id'] ?? 0);
 if (!$rid) { header('Location: index.php'); exit; }
@@ -14,6 +15,18 @@ if (!is_admin()) {
 }
 
 $conn = getDBConnection();
+$puroks = [];
+$sectors = [];
+foreach (['tbl_puroks', 'tbl_sectors'] as $table) {
+    $category_result = $conn->query("SELECT name FROM $table ORDER BY name");
+    if (!$category_result) {
+        error_log('Resident category lookup failed: ' . $conn->error);
+        http_response_code(500);
+        exit('Unable to load resident categories. Run database/add_resident_categories.sql.');
+    }
+    $target = $table === 'tbl_puroks' ? 'puroks' : 'sectors';
+    while ($category = $category_result->fetch_assoc()) ${$target}[] = $category['name'];
+}
 
 // ── Check and acquire record lock ─────────────────────────────────────────────
 $lock_available = true;
@@ -70,22 +83,47 @@ if ($lock_available && $existing_lock && (int)$existing_lock['locked_by'] !== $u
     }
 }
 $stmt = $conn->prepare("SELECT * FROM tbl_residents WHERE resident_id=? AND is_archived=0");
-$stmt->bind_param("i", $rid); $stmt->execute();
-$r = $stmt->get_result()->fetch_assoc(); $stmt->close();
+if (!$stmt || !$stmt->bind_param("i", $rid) || !$stmt->execute()) {
+    error_log('Resident edit record query failed: ' . ($stmt ? $stmt->error : $conn->error));
+    http_response_code(500);
+    exit('Unable to load the resident record. Check the database schema and server error log.');
+}
+$resident_result = $stmt->get_result();
+$r = $resident_result ? $resident_result->fetch_assoc() : null;
+$stmt->close();
+if (!$resident_result) {
+    error_log('Resident edit record result failed: ' . $conn->error);
+    http_response_code(500);
+    exit('Unable to load the resident record. Check the server error log.');
+}
 if (!$r) { header('Location: index.php'); exit; }
 
-$r['first_name']    = aes_decrypt($r['first_name']);
-$r['middle_name']   = aes_decrypt($r['middle_name']);
-$r['last_name']     = aes_decrypt($r['last_name']);
-$r['birth_date']    = aes_decrypt($r['birth_date']);
-$r['contact_number']= aes_decrypt($r['contact_number']);
+try {
+    $r['first_name']     = aes_decrypt($r['first_name'] ?? '');
+    $r['middle_name']    = aes_decrypt($r['middle_name'] ?? '');
+    $r['last_name']      = aes_decrypt($r['last_name'] ?? '');
+    $r['suffix']         = aes_decrypt($r['suffix'] ?? '');
+    $r['birth_date']     = aes_decrypt($r['birth_date'] ?? '');
+    $r['contact_number'] = aes_decrypt($r['contact_number'] ?? '');
+} catch (RuntimeException $e) {
+    error_log('Resident edit decryption failed for resident ' . $rid . ': ' . $e->getMessage());
+    http_response_code(500);
+    exit('Unable to decrypt this resident record. Verify that PHP OpenSSL is enabled and the encryption key is correct.');
+}
+
+$birth_date_parts = explode('-', (string)($r['birth_date'] ?? ''));
+if (count($birth_date_parts) !== 3
+    || !checkdate((int)$birth_date_parts[1], (int)$birth_date_parts[2], (int)$birth_date_parts[0])) {
+    $r['birth_date'] = '';
+}
 $csrf = generate_csrf_token();
+$resident_age = resident_age_from_birth_date($r['birth_date']);
 
 $photo_url = $r['photo_path']
     ? htmlspecialchars(app_url($r['photo_path']), ENT_QUOTES, 'UTF-8')
     : null;
 
-require_once '../includes/header.php';
+require_once __DIR__ . '/../includes/header.php';
 ?>
 <div class="page-header d-flex justify-between align-center">
   <div>
@@ -93,7 +131,7 @@ require_once '../includes/header.php';
     <p>Updating record for <strong><?= sanitize_output($r['last_name'].', '.$r['first_name']) ?></strong>
        — <code><?= sanitize_output($r['resident_code']) ?></code></p>
   </div>
-  <a href="residents/index.php" class="btn btn-secondary"><i class="fas fa-arrow-left"></i> Back</a>
+  <a href="index.php" class="btn btn-secondary"><i class="fas fa-arrow-left"></i> Back</a>
 </div>
 
 <?php if ($lock_warning): ?>
@@ -176,10 +214,10 @@ require_once '../includes/header.php';
                pattern="[A-Za-zÀ-ÿ .'-]+" title="Letters, spaces, apostrophes, periods, and hyphens only">
         </div>
         <div class="form-group">
-          <label>Middle Name</label>
+          <label>Middle Name <span class="req">*</span></label>
              <input type="text" name="middle_name" class="form-control name-input"
-               value="<?= sanitize_output($r['middle_name']) ?>" maxlength="100"
-               pattern="[A-Za-zÀ-ÿ .'-]+" title="Letters, spaces, apostrophes, periods, and hyphens only">
+               value="<?= sanitize_output(trim($r['middle_name']) !== '' ? $r['middle_name'] : 'N/A') ?>" required maxlength="100"
+               pattern="N/A|[A-Za-zÀ-ÿ .'-]+" title="Enter a middle name or N/A if none">
         </div>
         <div class="form-group">
           <label>Last Name <span class="req">*</span></label>
@@ -188,9 +226,21 @@ require_once '../includes/header.php';
                pattern="[A-Za-zÀ-ÿ .'-]+" title="Letters, spaces, apostrophes, periods, and hyphens only">
         </div>
         <div class="form-group">
+          <label>Suffix</label>
+          <input type="text" name="suffix" class="form-control"
+                 value="<?= sanitize_output($r['suffix'] ?? '') ?>" maxlength="30" placeholder="Jr., Sr., III">
+        </div>
+        <div class="form-group">
           <label>Date of Birth <span class="req">*</span></label>
-          <input type="date" name="birth_date" class="form-control"
+          <input type="date" name="birth_date" id="residentBirthDate" class="form-control"
+                 max="<?= date('Y-m-d') ?>"
                  value="<?= sanitize_output($r['birth_date']) ?>" required>
+        </div>
+        <div class="form-group">
+          <label>Age</label>
+          <input type="number" id="residentAge" class="form-control" value="<?= $resident_age === null ? '' : (int)$resident_age ?>"
+                 readonly aria-describedby="ageHelp">
+          <small id="ageHelp" style="color:var(--text-muted);">Calculated automatically from date of birth.</small>
         </div>
         <div class="form-group">
           <label>Sex</label>
@@ -226,8 +276,23 @@ require_once '../includes/header.php';
           <label>Purok</label>
           <select name="purok" class="form-control">
             <option value="">-- Select Purok --</option>
-            <?php foreach(['Purok 1','Purok 2','Purok 3','Purok 4'] as $p): ?>
-            <option <?= ($r['purok'] ?? '')===$p ? 'selected' : '' ?>><?= $p ?></option>
+            <?php if (!empty($r['purok']) && !in_array($r['purok'], $puroks, true)): ?>
+            <option selected><?= sanitize_output($r['purok']) ?></option>
+            <?php endif; ?>
+            <?php foreach($puroks as $p): ?>
+            <option value="<?= sanitize_output($p) ?>" <?= ($r['purok'] ?? '')===$p ? 'selected' : '' ?>><?= sanitize_output($p) ?></option>
+            <?php endforeach; ?>
+          </select>
+        </div>
+        <div class="form-group">
+          <label>Sector</label>
+          <select name="sector" class="form-control">
+            <option value="">-- Select Sector --</option>
+            <?php if (!empty($r['sector']) && !in_array($r['sector'], $sectors, true)): ?>
+            <option selected><?= sanitize_output($r['sector']) ?></option>
+            <?php endif; ?>
+            <?php foreach($sectors as $sector): ?>
+            <option value="<?= sanitize_output($sector) ?>" <?= ($r['sector'] ?? '')===$sector ? 'selected' : '' ?>><?= sanitize_output($sector) ?></option>
             <?php endforeach; ?>
           </select>
         </div>
@@ -292,8 +357,19 @@ require_once '../includes/header.php';
         $member_count = 0;
         if ($r['is_head_of_family']) {
             $mc = $conn->prepare("SELECT COUNT(*) FROM tbl_residents WHERE household_head_id=? AND is_archived=0");
-            $mc->bind_param("i", $rid); $mc->execute();
-            $member_count = (int)$mc->get_result()->fetch_row()[0]; $mc->close();
+            if (!$mc || !$mc->bind_param("i", $rid) || !$mc->execute()) {
+                error_log('Resident household count query failed: ' . ($mc ? $mc->error : $conn->error));
+                http_response_code(500);
+                exit('Unable to load household information. Check the database schema and server error log.');
+            }
+            $member_result = $mc->get_result();
+            if (!$member_result) {
+                error_log('Resident household count result failed: ' . $mc->error);
+                http_response_code(500);
+                exit('Unable to load household information. Check the server error log.');
+            }
+            $member_count = (int)$member_result->fetch_row()[0];
+            $mc->close();
         }
         ?>
         <?php if ($r['is_head_of_family']): ?>
@@ -306,7 +382,7 @@ require_once '../includes/header.php';
       </div>
 
       <div class="d-flex gap-2 mt-3" style="justify-content:flex-end;">
-        <a href="residents/index.php" class="btn btn-secondary">Cancel</a>
+        <a href="index.php" class="btn btn-secondary">Cancel</a>
         <button type="button" class="btn btn-primary" onclick="submitEdit()"
                 id="saveBtn" <?= $lock_warning ? 'disabled title="Record is locked by '.$lock_warning.'"' : '' ?>>
           <i class="fas fa-save"></i> Update Resident
@@ -320,6 +396,20 @@ require_once '../includes/header.php';
 document.querySelectorAll('.name-input').forEach(function (input) {
   input.addEventListener('input', function () { this.value = this.value.replace(/[\d]/g, ''); });
 });
+const birthDateInput = document.getElementById('residentBirthDate');
+const ageInput = document.getElementById('residentAge');
+function updateResidentAge() {
+  if (!birthDateInput.value) { ageInput.value = ''; return; }
+  const birth = new Date(birthDateInput.value + 'T00:00:00');
+  const today = new Date();
+  let age = today.getFullYear() - birth.getFullYear();
+  const beforeBirthday = today.getMonth() < birth.getMonth()
+    || (today.getMonth() === birth.getMonth() && today.getDate() < birth.getDate());
+  if (beforeBirthday) age--;
+  ageInput.value = age >= 0 ? age : '';
+}
+birthDateInput.addEventListener('change', updateResidentAge);
+updateResidentAge();
 document.querySelectorAll('.numeric-input').forEach(function (input) {
   input.addEventListener('input', function () {
     this.value = this.name === 'years_of_residency'
@@ -389,7 +479,7 @@ setInterval(async () => {
   const fd = new FormData();
   fd.append('csrf_token',  LOCK_CSRF);
   fd.append('resident_id', LOCK_RID);
-  await fetch('residents/api.php?action=heartbeat', { method:'POST', body:fd });
+  await fetch('api.php?action=heartbeat', { method:'POST', body:fd });
   lockSeconds = 15 * 60; // reset countdown
 }, 4 * 60 * 1000);
 
@@ -398,7 +488,7 @@ async function releaseLock() {
   const fd = new FormData();
   fd.append('csrf_token',  LOCK_CSRF);
   fd.append('resident_id', LOCK_RID);
-  navigator.sendBeacon('residents/api.php?action=unlock', fd);
+  navigator.sendBeacon('api.php?action=unlock', fd);
 }
 window.addEventListener('beforeunload', releaseLock);
 window.addEventListener('pagehide',     releaseLock);
@@ -417,7 +507,7 @@ const CURRENT_HH  = <?= (int)($r['household_head_id'] ?? 0) ?>;
 
 async function loadHouseholdHeads() {
   try {
-    const resp = await fetch('residents/api.php?action=get_heads&csrf_token=<?= $csrf ?>');
+    const resp = await fetch('api.php?action=get_heads&csrf_token=<?= $csrf ?>');
     const data = await resp.json();
     if (!data.success) return;
     window.editHouseholdHeads = (data.heads || []).filter(h => h.id !== CURRENT_RID);
@@ -482,6 +572,8 @@ function toggleHouseholdHead() {
 
 async function submitEdit() {
   const form = document.getElementById('editForm');
+  const middleName = form.querySelector('[name=middle_name]');
+  if (!middleName.value.trim()) middleName.value = 'N/A';
   if (!form.reportValidity()) return;
 
   const firstName = form.querySelector('[name=first_name]').value.trim();
@@ -500,7 +592,7 @@ async function submitEdit() {
   if (saveBtn) saveBtn.disabled = true;
 
   try {
-    const resp = await fetch('residents/api.php?action=update', { method: 'POST', body: fd });
+    const resp = await fetch('api.php?action=update', { method: 'POST', body: fd });
     const text = await resp.text();
     let res;
     try { res = JSON.parse(text); } catch (_) {
@@ -511,7 +603,7 @@ async function submitEdit() {
 
     if (res.success) {
       showToast('success', 'Resident updated successfully!');
-      setTimeout(() => window.location.href = 'residents/index.php', 1000);
+      setTimeout(() => window.location.href = 'index.php', 1000);
     } else {
       showToast('error', res.message || 'Update failed.');
       if (saveBtn) saveBtn.disabled = false;
@@ -526,4 +618,4 @@ document.addEventListener('DOMContentLoaded', () => {
   if (!document.getElementById('isHeadChk')?.checked) loadHouseholdHeads();
 });
 </script>
-<?php require_once '../includes/footer.php'; ?>
+<?php require_once __DIR__ . '/../includes/footer.php'; ?>

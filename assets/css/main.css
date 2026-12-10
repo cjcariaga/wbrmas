@@ -196,11 +196,11 @@ tbody tr:hover{background:#f8fafc;}
 .form-group label{font-size:.82rem;font-weight:600;color:#4a5568;}
 .form-group label .req{color:var(--danger);}
 .form-control{
-  padding:10px 14px;border:1.5px solid var(--border);border-radius:8px;
+  padding:10px 14px;border:1.5px solid #c8d8e6;border-radius:8px;
   font-size:.9rem;font-family:'Inter',sans-serif;color:var(--text);
-  transition:border-color .2s,box-shadow .2s;outline:none;background:#fff;
+  transition:border-color .2s,box-shadow .2s,background .2s;outline:none;background:#f7fbff;
 }
-.form-control:focus{border-color:var(--primary-light);box-shadow:0 0 0 3px rgba(41,128,185,.12);}
+.form-control:focus{border-color:var(--primary-light);background:#fff;box-shadow:0 0 0 3px rgba(41,128,185,.12);}
 textarea.form-control{resize:vertical;min-height:90px;}
 select.form-control{cursor:pointer;}
 
